@@ -12,7 +12,7 @@ Repository permissions:
 
 Event subscriptions:
 
-*   **Pull request**: opened, synchronized, reopened, and edited when the title, body or base branch changed.
+*   **Pull request**: opened, synchronized, reopened, edited when the title, body or base branch changed, and labeled for the tester ping.
 *   **Issue comment**: created, for the overrides and for re-running the checks.
 *   **Issues**: opened, reopened, and edited when the body changed, for the issue labeller.
 

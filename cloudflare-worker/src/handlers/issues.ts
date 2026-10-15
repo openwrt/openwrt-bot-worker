@@ -1,4 +1,4 @@
-import { parseAndValidateConfig } from '../types/config.ts';
+import { readDefaultBranchConfig } from '../core/default-branch-config.ts';
 import { graphqlBatchFetchFiles, graphqlFetchRepoLabels } from '../github.js';
 import {
   handleIssueLabeller,
@@ -47,34 +47,7 @@ export async function handleIssuesEvent(
     { key: 'config', repoFullname, ref: defaultBranch, path: '.github/formalities.json' },
     { key: 'labeller', repoFullname, ref: defaultBranch, path: '.github/issue-labeller.yml' }
   ], countAttempt);
-  const configRes = configFiles.get('config');
-  if (configRes?.error) {
-    throw new Error(`Failed to fetch repository config for issue labeller: ${configRes.error.message}`);
-  }
-  // A field a partial GraphQL error emptied is not an absent file. Taken for
-  // one, the defaults apply and `enable_issue_labeller` reads false, so a
-  // repository that enabled the labeller is answered "disabled" and its issue
-  // is never looked at. The pull request path parks that uncertainty on a
-  // neutral check run; an issues event has no check run to carry it, so the
-  // delivery fails instead, which leaves the issue untouched and the reason
-  // in the delivery log for a redelivery.
-  if (configRes?.failed) {
-    throw new Error(`Repository config .github/formalities.json in ${repoFullname} was lost to a partial GraphQL error, so the issue labeller cannot tell whether it is enabled`);
-  }
-
-  if (configRes?.exists && configRes.content === null) {
-    throw new Error(`Repository config .github/formalities.json in ${repoFullname} is not a text file, so the issue labeller cannot tell whether it is enabled`);
-  }
-
-  const { config: issueConfig, error: configError, partial: configPartial } = parseAndValidateConfig(configRes?.content ?? null);
-  // A file that does not parse cannot say whether the labeller is on either.
-  if (configError && !configPartial) {
-    throw new Error(`Repository config .github/formalities.json in ${repoFullname} could not be parsed, so the issue labeller cannot tell whether it is enabled: ${configError}`);
-  }
-  if (configError) {
-    console.warn(`Repository config .github/formalities.json in ${repoFullname}: the fields named here fell back to their defaults: ${configError}`);
-  }
-
+  const issueConfig = readDefaultBranchConfig(configFiles.get('config'), repoFullname, 'issue labeller');
   if (!issueConfig.enable_issue_labeller) {
     return new Response("Issue labeller disabled for this repository", { status: 200 });
   }

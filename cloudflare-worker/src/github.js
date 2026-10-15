@@ -44,6 +44,8 @@ export const MAX_ATTEMPTS = 3;
 
 /** @returns {Promise<{ code: number; data: any; raw: string; headers: any }>} */
 export async function githubApiCall(url, token, method = 'GET', payload = null, customAccept = 'application/vnd.github+json', options = {}) {
+  // Lowered by a caller whose write must not go out twice.
+  const maxAttempts = options.maxAttempts ?? MAX_ATTEMPTS;
   const headers = {
     'Authorization': `Bearer ${token}`,
     'Accept': customAccept,
@@ -72,7 +74,7 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
     raw: DECLINED_ATTEMPT_RAW,
     headers: { get: () => null }
   };
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       if (options.onAttempt?.(attempt) === false) {
         console.warn(`GitHub API call not retried, no request budget left: ${method} ${url}`);
@@ -83,9 +85,9 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
 
       // Retry on 5xx status codes for all requests (transient GitHub issues)
       const isRetryable5xx = response.status >= 500 && response.status < 600;
-      if (isRetryable5xx && attempt < MAX_ATTEMPTS) {
+      if (isRetryable5xx && attempt < maxAttempts) {
         lastResult = { code: response.status, data: null, raw: text, headers: response.headers };
-        console.warn(`GitHub API call failed with HTTP ${response.status} (attempt ${attempt}/${MAX_ATTEMPTS}). Retrying in ${delay}ms...`);
+        console.warn(`GitHub API call failed with HTTP ${response.status} (attempt ${attempt}/${maxAttempts}). Retrying in ${delay}ms...`);
         await new Promise(resolve => setTimeout(resolve, delay));
         delay *= 2;
         continue;
@@ -99,7 +101,7 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
       // refusal and is not retried.
       const retryAfterSeconds = Number(response.headers?.get?.('retry-after'));
       const isRateLimited = (response.status === 403 || response.status === 429) && retryAfterSeconds > 0;
-      if (isRateLimited && attempt < MAX_ATTEMPTS) {
+      if (isRateLimited && attempt < maxAttempts) {
         if (retryAfterSeconds > MAX_RETRY_AFTER_SECONDS) {
           console.warn(`GitHub API rate limited: ${method} ${url} -> HTTP ${response.status}, Retry-After ${retryAfterSeconds}s is longer than a webhook can wait. Giving up.`);
         } else {
@@ -107,7 +109,7 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
           // follows, this rate-limited answer is what it must be told about.
           lastResult = { code: response.status, data: null, raw: text, headers: response.headers };
           const wait = isTestEnv ? 1 : retryAfterSeconds * 1000;
-          console.warn(`GitHub API rate limited: ${method} ${url} -> HTTP ${response.status} (attempt ${attempt}/${MAX_ATTEMPTS}). Retrying in ${wait}ms...`);
+          console.warn(`GitHub API rate limited: ${method} ${url} -> HTTP ${response.status} (attempt ${attempt}/${maxAttempts}). Retrying in ${wait}ms...`);
           await new Promise(resolve => setTimeout(resolve, wait));
           continue;
         }
@@ -143,9 +145,9 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
     } catch (error) {
       // Retry network/fetch errors for all requests
       const isRetryableError = true;
-      if (isRetryableError && attempt < MAX_ATTEMPTS) {
+      if (isRetryableError && attempt < maxAttempts) {
         lastResult = { code: 599, data: null, raw: error.message, headers: { get: () => null } };
-        console.warn(`GitHub API call network error (attempt ${attempt}/${MAX_ATTEMPTS}): ${error.message}. Retrying in ${delay}ms...`);
+        console.warn(`GitHub API call network error (attempt ${attempt}/${maxAttempts}): ${error.message}. Retrying in ${delay}ms...`);
         await new Promise(resolve => setTimeout(resolve, delay));
         delay *= 2;
         continue;

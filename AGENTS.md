@@ -31,6 +31,7 @@ The first runs the whole handler on one pull request and the second runs the sta
 *   `src/validators.js` holds the rules.
 *   `src/github.js` is the only file that talks to GitHub. `src/core/github-client.ts` counts its requests and `src/core/github-write-queue.ts` sends the writes at the end.
 *   `src/stale.js` is the scheduled cleanup. `src/issue-labeller.js` and `src/handlers/issues.ts` handle issues.
+*   `src/handlers/tester-ping.ts` mentions the testers of a labeled pull request.
 *   `test/validators/` tests the rules by topic. `test/core/` tests the handlers and `src/core/`, and `test/scripts/` the replay scripts. `test/github-mocks.js` stands in for GitHub.
 
 ## Limits

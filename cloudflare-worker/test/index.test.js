@@ -2832,6 +2832,76 @@ index 123456..789012 100644
     }
   });
 
+  // --- PULL REQUEST LABELED (tester ping) ---
+  async function sendLabeledWebhook({ sender = { login: 'maint', type: 'User' }, state = 'open' } = {}) {
+    const requests = [];
+    fetchMock = async (url, options) => {
+      requests.push({ url, method: options?.method || 'GET', body: options?.body ? JSON.parse(options.body) : null });
+      if (url.includes('/access_tokens')) {
+        return new Response(JSON.stringify({ token: 'mocktoken' }), { status: 200 });
+      }
+      if (url.includes('/graphql')) {
+        const { groups } = parseGraphqlRequest(options);
+        return graphqlResponse(groups, (owner, name, ref, path) =>
+          path === '.github/testers' ? 'target/x86: alice\n' : '{"enable_tester_ping": true}');
+      }
+      if (options?.method === 'POST') {
+        return new Response(JSON.stringify({ id: 1 }), { status: 201 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    };
+
+    const payload = JSON.stringify({
+      action: 'labeled',
+      label: { name: 'RFT' },
+      sender,
+      pull_request: {
+        number: 42, state, user: { login: 'author', type: 'User' },
+        labels: [{ name: 'target/x86' }, { name: 'RFT' }],
+        base: { ref: 'master', sha: 'b' }, head: { ref: 'feature', sha: 'h' }
+      },
+      installation: { id: 456 },
+      repository: { full_name: 'test/repo', default_branch: 'main' }
+    });
+    const secret = 'mysecret';
+    const signature = await calculateHmac(secret, payload);
+    const request = new Request('http://localhost/webhook', {
+      method: 'POST',
+      body: payload,
+      headers: { 'x-hub-signature-256': signature, 'x-github-event': 'pull_request' }
+    });
+    const response = await worker.fetch(request, {
+      WEBHOOK_SECRET: secret,
+      APP_ID: '12345',
+      PRIVATE_KEY: 'YW55Y29udGVudA=='
+    }, {});
+    return { response, requests };
+  }
+
+  test('pull_request labeled: pings the testers and runs no checks', async () => {
+    try {
+      const { response, requests } = await sendLabeledWebhook();
+      assert.strictEqual(await response.text(), 'Success: Pinged testers on #42');
+      const post = requests.find(r => r.method === 'POST' && r.url.endsWith('/issues/42/comments'));
+      assert.match(post.body.body, /- `target\/x86`: @alice/);
+      assert.ok(!requests.some(r => r.url.includes('/check-runs')));
+    } finally {
+      fetchMock = null;
+    }
+  });
+
+  test('pull_request labeled: bot labels and closed pull requests cost no API call', async () => {
+    try {
+      for (const opts of [{ sender: { login: 'openwrt-bot[bot]', type: 'Bot' } }, { state: 'closed' }]) {
+        const { response, requests } = await sendLabeledWebhook(opts);
+        assert.strictEqual(await response.text(), 'Ignored pull request label');
+        assert.strictEqual(requests.length, 0);
+      }
+    } finally {
+      fetchMock = null;
+    }
+  });
+
   // --- ISSUES EVENT (issue labeller) ---
   async function sendIssuesWebhook(action, issue, { changes = null, labellerYml = null, formalities = '{"enable_issue_labeller": true}', env = {}, commentListing = null } = {}) {
     const requests = [];
