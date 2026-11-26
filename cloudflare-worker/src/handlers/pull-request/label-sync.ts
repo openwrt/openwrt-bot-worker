@@ -1,6 +1,7 @@
 import { LABEL_GUIDELINES, LABEL_ADD_PACKAGE, LABEL_DROP_PACKAGE } from '../../config.js';
 import { parseYaml, getLabelsForChangedFiles, getAllChangedFiles } from '../../labeler.js';
 import { ensureLabelExists, DECLINED_ATTEMPT } from '../../github.js';
+import { TESTER_PING_LABEL } from '../tester-ping.ts';
 import { fetchLivePrState, type PullRequestContext } from './context.ts';
 import type { ResolvedPatchesResult } from './patches.ts';
 import type { AggregatedReport } from './report.ts';
@@ -134,6 +135,13 @@ export async function syncLabels(
   // rather than a bare `used++`, which counted an attempt but could never
   // refuse one. A refused attempt leaves the create unconfirmed, which stays
   // what it was: a failed write the run reports.
+  // Maintainers add the tester ping label by hand, so it has to exist first.
+  // Only a listing that was read can say it is missing. Queued last, so that
+  // with little budget left it is the one to go without.
+  if (!branchMoved && existingLabels && !existingLabels.has(TESTER_PING_LABEL.toLowerCase())) {
+    labelsToEnsure.push({ name: TESTER_PING_LABEL, color: '0e8a16', description: 'Ready for testing, mentions the testers listed in CODEOWNERS' });
+  }
+
   const confirmedLabels = existingLabels ?? new Set<string>();
   for (const lbl of labelsToEnsure) {
     queue.enqueue(`ensure label "${lbl.name}"`, async () => {
