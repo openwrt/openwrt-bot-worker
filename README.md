@@ -29,3 +29,7 @@ npm run typecheck
 ```
 
 The Worker has no production dependencies. `cloudflare-worker/src/spdx-licenses.js` is generated: run `node scripts/update-spdx-data.mjs` to update it to a newer SPDX release.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). The files under `cloudflare-worker/test/fixtures` come from the OpenWrt trees and keep their own licenses.
