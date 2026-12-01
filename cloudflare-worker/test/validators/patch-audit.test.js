@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
-import { validateEmbeddedPatches } from '../../src/validators.js';
+import { groupInheritedPatches, validateEmbeddedPatches } from '../../src/validators.js';
 import { CONFIG, readFixture, assertSomeIncludes, assertNoErrors, assertErrorIncludes } from './helpers.js';
 
 describe('validateEmbeddedPatches', () => {
@@ -349,9 +349,52 @@ diff --git a/utils/mypkg/patches/002-b.patch b/utils/mypkg/patches/002-b.patch
       'utils/mypkg/patches/001-a.patch',
       'utils/mypkg/patches/002-b.patch'
     ], 'one lookup per changed patch file');
-    // Both files existed before this change, so each one is a warning.
+    // Both files existed before this change, so each one is a warning, and they
+    // miss the same line, so the comment names both in one.
     assert.strictEqual(res.warnings.length, 2, `one finding per file: ${JSON.stringify(res.warnings)}`);
+    const grouped = groupInheritedPatches(res.warnings);
+    assert.strictEqual(grouped.length, 1, JSON.stringify(grouped));
+    assert.match(grouped[0], /^2 embedded patch files are missing .* mbox separator line: 'utils\/mypkg\/patches\/001-a\.patch', 'utils\/mypkg\/patches\/002-b\.patch'\. They predate this pull request/);
+    for (const file of ['001-a.patch', '002-b.patch']) {
+      assert.strictEqual(grouped[0].split(`/${file}'`).length, 2, `${file} is named once`);
+    }
     assertNoErrors(res);
+  });
+
+  const oldPatchChunk = (name) => `diff --git a/utils/mypkg/patches/${name} b/utils/mypkg/patches/${name}\n--- a/utils/mypkg/patches/${name}\n+++ b/utils/mypkg/patches/${name}\n@@ -10,2 +10,2 @@\n-old\n+new\n`;
+
+  // A refresh of a long series repeated one sentence per file in the comment.
+  test('lists at most ten old patch files in a shared warning, and keeps other gaps apart', async () => {
+    const names = Array.from({ length: 13 }, (_, i) => `${String(i).padStart(3, '0')}-fix.patch`);
+    const fetch = async (path) => path.endsWith('012-fix.patch') ? 'no headers at all\n' : 'From: John Doe <john@doe.com>\nSubject: [PATCH] Fix\n';
+    const res = await validateEmbeddedPatches(names.map(oldPatchChunk).join(''), CONFIG, fetch);
+    const grouped = groupInheritedPatches(res.warnings);
+
+    assert.strictEqual(grouped.length, 2, JSON.stringify(grouped));
+    const shared = grouped.find(warning => /^12 embedded patch files/.test(warning));
+    const single = grouped.find(warning => /^Embedded patch file /.test(warning));
+    assert.match(shared, /^12 embedded patch files are missing .* mbox separator line: 'utils\/mypkg\/patches\/000-fix\.patch', .*'utils\/mypkg\/patches\/009-fix\.patch' and 2 more\. They predate/);
+    assert.strictEqual((shared.match(/'utils\/mypkg/g) || []).length, 10);
+    assert.match(single, /^Embedded patch file 'utils\/mypkg\/patches\/012-fix\.patch' is missing .* It predates this pull request/);
+    assertNoErrors(res);
+  });
+
+  test('lists the old patch files in path order, whatever order the diff has them in', async () => {
+    const fetch = async () => 'From: John Doe <john@doe.com>\nSubject: [PATCH] Fix\n';
+    const res = await validateEmbeddedPatches(['030-c.patch', '010-a.patch', '020-b.patch'].map(oldPatchChunk).join(''), CONFIG, fetch);
+    const grouped = groupInheritedPatches(res.warnings);
+
+    assert.strictEqual(grouped.length, 1, JSON.stringify(grouped));
+    assert.match(grouped[0], /: 'utils\/mypkg\/patches\/010-a\.patch', 'utils\/mypkg\/patches\/020-b\.patch', 'utils\/mypkg\/patches\/030-c\.patch'\. They predate/);
+  });
+
+  test('names an old patch file once when two chunks edit it', async () => {
+    const fetch = async () => 'From: John Doe <john@doe.com>\nSubject: [PATCH] Fix\n';
+    const res = await validateEmbeddedPatches(oldPatchChunk('010-a.patch').repeat(2), CONFIG, fetch);
+    const grouped = groupInheritedPatches(res.warnings);
+
+    assert.strictEqual(grouped.length, 1, JSON.stringify(grouped));
+    assert.match(grouped[0], /^Embedded patch file 'utils\/mypkg\/patches\/010-a\.patch' is missing /);
   });
 
   test('does not read a leftover like 001-fix.patch.bak as a patch file', async () => {

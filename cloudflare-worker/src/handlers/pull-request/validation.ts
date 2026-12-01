@@ -11,6 +11,7 @@ import {
   validateUciConfigs,
   validateSubjectScope,
   createSubjectScopeBudget,
+  groupInheritedPatches,
   groupReleaseErrors,
   getFastPkgRoot,
   isPatchRefreshFinding,
@@ -205,7 +206,7 @@ export async function runValidations(
     const isHeaderFinding = (finding: string): boolean => !isPatchRefreshFinding(finding);
     return {
       nonBlocking: [
-        ...res.warnings.filter(isHeaderFinding),
+        ...groupInheritedPatches(res.warnings.filter(isHeaderFinding)),
         ...(headersWarn ? res.errors.filter(isHeaderFinding) : []),
         ...res.warnings.filter(isPatchRefreshFinding)
       ].map((w: string) => w.replace(/^- /, '')),
