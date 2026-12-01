@@ -3367,6 +3367,8 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
 // edits is reported without failing, unless the edit took a header out.
 // `isAddedByPullRequest` names the files any commit of the series added,
 // which a per-commit audit cannot see in its own diff.
+const INHERITED_PATCHES_LISTED = 10;
+
 export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileContent, isMissing, isAddedByPullRequest) {
   const errors = [];
   const warnings = [];
@@ -3482,13 +3484,16 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
     // Over a third of the patches in the OpenWrt trees predate the rule.
     // Editing one inherits a problem its author did not create, so it is
     // reported without blocking the change.
-    return { warning: `Embedded patch file '${patchFile}' is missing ${names(missing)}. It predates this pull request, so this does not block it. ${howToFix}` };
+    return { inherited: { file: patchFile, missing: names(missing), howToFix } };
   }
 
   const results = checkHeaders ? await Promise.all(matches.map(checkPatchHeader)) : [];
   const skipped = [];
   // A file in more than one chunk is judged once per chunk, alike.
   const reported = new Set();
+  // Old patches that miss the same headers share one warning: a refresh of a
+  // long series used to repeat the sentence once per file.
+  const inherited = new Map();
   for (const result of results) {
     const finding = result.error || result.warning;
     if (finding) {
@@ -3497,13 +3502,24 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
     }
     if (result.error) {
       errors.push(result.error);
-    } else if (result.warning) {
-      warnings.push(result.warning);
+    } else if (result.inherited) {
+      const key = `${result.inherited.missing}\n${result.inherited.howToFix}`;
+      if (!inherited.has(key)) inherited.set(key, { ...result.inherited, files: new Set() });
+      inherited.get(key).files.add(result.inherited.file);
     } else if (result.skipped) {
       skipped.push(result.skipped);
     } else if (result.success) {
       successes.push(result.success);
     }
+  }
+
+  for (const { missing, howToFix, files } of inherited.values()) {
+    const quoted = [...files].map(file => `'${file}'`);
+    const listed = quoted.slice(0, INHERITED_PATCHES_LISTED).join(', ') +
+      (quoted.length > INHERITED_PATCHES_LISTED ? ` and ${quoted.length - INHERITED_PATCHES_LISTED} more` : '');
+    warnings.push(quoted.length === 1
+      ? `Embedded patch file ${listed} is missing ${missing}. It predates this pull request, so this does not block it. ${howToFix}`
+      : `${quoted.length} embedded patch files are missing ${missing}: ${listed}. They predate this pull request, so this does not block it. ${howToFix}`);
   }
 
   // Judged from the diff alone: it reads no file, so it has nothing it could
