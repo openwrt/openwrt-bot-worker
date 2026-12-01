@@ -1,5 +1,6 @@
 {
   "name": "openwrt-bot",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "test": "NODE_ENV=test node --test --test-reporter spec 'test/**/*.test.js'",
