@@ -349,8 +349,24 @@ diff --git a/utils/mypkg/patches/002-b.patch b/utils/mypkg/patches/002-b.patch
       'utils/mypkg/patches/001-a.patch',
       'utils/mypkg/patches/002-b.patch'
     ], 'one lookup per changed patch file');
-    // Both files existed before this change, so each one is a warning.
-    assert.strictEqual(res.warnings.length, 2, `one finding per file: ${JSON.stringify(res.warnings)}`);
+    // Both files existed before this change and miss the same line, so they
+    // share one warning that names each of them once.
+    assert.strictEqual(res.warnings.length, 1, JSON.stringify(res.warnings));
+    assert.ok(res.warnings[0].startsWith("2 embedded patch files are missing the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line: 'utils/mypkg/patches/001-a.patch', 'utils/mypkg/patches/002-b.patch'. They predate this pull request, so this does not block it. Add the missing lines above the diff"), res.warnings[0]);
+    assertNoErrors(res);
+  });
+
+  // A refresh of a long series repeated one sentence per file in the comment.
+  test('lists at most ten old patch files in a shared warning, and keeps other gaps apart', async () => {
+    const chunk = (name) => `diff --git a/utils/mypkg/patches/${name} b/utils/mypkg/patches/${name}\n--- a/utils/mypkg/patches/${name}\n+++ b/utils/mypkg/patches/${name}\n@@ -10,2 +10,2 @@\n-old\n+new\n`;
+    const names = Array.from({ length: 13 }, (_, i) => `${String(i).padStart(3, '0')}-fix.patch`);
+    const fetch = async (path) => path.endsWith('012-fix.patch') ? 'no headers at all\n' : 'From: John Doe <john@doe.com>\nSubject: [PATCH] Fix\n';
+    const res = await validateEmbeddedPatches(names.map(chunk).join(''), CONFIG, fetch);
+
+    assert.strictEqual(res.warnings.length, 2, JSON.stringify(res.warnings));
+    assert.match(res.warnings[0], /^12 embedded patch files are missing the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line: 'utils\/mypkg\/patches\/000-fix\.patch', .*'utils\/mypkg\/patches\/009-fix\.patch' and 2 more\. They predate/);
+    assert.strictEqual((res.warnings[0].match(/'utils\/mypkg/g) || []).length, 10);
+    assert.match(res.warnings[1], /^Embedded patch file 'utils\/mypkg\/patches\/012-fix\.patch' is missing .* It predates this pull request/);
     assertNoErrors(res);
   });
 
