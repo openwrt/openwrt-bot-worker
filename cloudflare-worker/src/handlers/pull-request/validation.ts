@@ -24,8 +24,10 @@ import {
   splitPrPatchByCommit,
   MBOX_ENVELOPE_PATTERN
 } from '../../core/patch-utils.ts';
+import { resolveCherryPickOrigins, type CherryPickOrigin } from '../../core/cherry-pick-origin.ts';
 import { CHERRY_PICK_MARKER } from '../../core/policy.ts';
 import { graphqlPathHistoryCounts, GITHUB_PR_COMMIT_LIMIT } from '../../github.js';
+import { graphqlPackageOrigins } from '../../github.js';
 import type { PullRequestContext } from './context.ts';
 import type { ResolvedPatchesResult, CommitDetail } from './patches.ts';
 
@@ -485,6 +487,32 @@ export async function runValidations(
   // blocks a long series pushes past the cut.
   const newPackageAt = formalityOutputText.length;
 
+  // Where the commits without a cherry-pick line come from, asked of the
+  // default branch once for the whole pull request, and only when one of them
+  // would otherwise fail for the missing line.
+  let originsPromise: Promise<Map<string, CherryPickOrigin>> | null = null;
+  const cherryPickOrigins = () => originsPromise ??= resolveCherryPickOrigins(
+    commitDetails
+      .filter((item: CommitDetail) => (item.fullCommit?.parents || []).length <= 1)
+      .map((item: CommitDetail) => ({
+        sha: item.sha,
+        subject: (item.fullCommit?.commit?.message || '').split('\n')[0],
+        patch: usePrWidePatch
+          ? splitMap.get(item.sha) || (ctx.commits.length === 1 ? prPatch : null) || null
+          : item.commitPatch,
+        marked: CHERRY_PICK_MARKER.test(item.fullCommit?.commit?.message || '')
+      })),
+    baseBranch,
+    ctx.prData?.base?.repo?.default_branch || null,
+    {
+      hasHeadroom: () => typeof ctx.client?.hasHeadroom === 'function' && ctx.client.hasHeadroom(),
+      probe: (roots: string[]) => graphqlPackageOrigins(ctx.token, repoFullname, roots, baseSha, ctx.client.countOptionalAttempt)
+    }
+  ).catch((e: any) => {
+    console.error(`Failed to look up where unmarked backports come from: ${e.message}`);
+    return new Map<string, CherryPickOrigin>();
+  });
+
   for (const [commitIndex, item] of commitDetails.entries()) {
     const { sha, html_url, fullCommit } = item;
     const commitMsgLines = (fullCommit?.commit?.message || '').split("\n");
@@ -559,14 +587,26 @@ export async function runValidations(
           formalityOutputText += `  ⚠️ ${scanWarning}\n`;
           allPrWarnings.push(`**Commit [${sha.slice(0, 7)}](${html_url})**:\n- ⚠️ ${scanWarning}`);
         } else {
-          let errorMsg = `**Commit [${sha.slice(0, 7)}](${html_url})**:\n- Backports targeting stable branch (${baseBranch}) must contain the context line: '(cherry picked from commit ...)'`;
-          if (isMaintainer) {
-            errorMsg += ` (Use \`[allow cherry-pick]\` in PR description or comment to override this check)`;
+          const origin: CherryPickOrigin = (await cherryPickOrigins()).get(sha) ?? { kind: 'unknown' };
+          if (origin.kind === 'none') {
+            formalityOutputText += `  ℹ️ No cherry-pick line needed: ${origin.reason}\n`;
+          } else if (origin.kind === 'maybe') {
+            const originWarning = `Commit to stable branch (${baseBranch}) has no '(cherry picked from commit ...)' line. ${origin.reason}, so this fix may have no commit to pick. If it comes from there, add the line`;
+            formalityOutputText += `  ⚠️ Warning: ${originWarning}\n`;
+            allPrWarnings.push(`**Commit [${sha.slice(0, 7)}](${html_url})**:\n- ⚠️ ${originWarning}`);
           } else {
-            errorMsg += ` (A maintainer can override this check by commenting \`[allow cherry-pick]\` on this PR)`;
+            let errorMsg = `**Commit [${sha.slice(0, 7)}](${html_url})**:\n- `;
+            errorMsg += origin.kind === 'pick'
+              ? `This change is on \`${origin.branch}\` as [${origin.sha.slice(0, 7)}](https://github.com/${repoFullname}/commit/${origin.sha}). Cherry-pick it instead of committing it again: \`git cherry-pick -x ${origin.sha}\``
+              : `Backports targeting stable branch (${baseBranch}) must contain the context line: '(cherry picked from commit ...)'`;
+            if (isMaintainer) {
+              errorMsg += ` (Use \`[allow cherry-pick]\` in PR description or comment to override this check)`;
+            } else {
+              errorMsg += ` (A maintainer can override this check by commenting \`[allow cherry-pick]\` on this PR)`;
+            }
+            allFormalityErrors.push(errorMsg);
+            formalityOutputText += "  ❌ Commit to stable branch must be marked as cherry-picked\n";
           }
-          allFormalityErrors.push(errorMsg);
-          formalityOutputText += "  ❌ Commit to stable branch must be marked as cherry-picked\n";
         }
       } else {
         formalityOutputText += "  ✅ Commit explicitly specifies cherry-pick origin context\n";

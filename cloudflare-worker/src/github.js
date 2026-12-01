@@ -783,6 +783,59 @@ export async function graphqlCheckExistence(token, repoFullname, ref, probes, on
   return results;
 }
 
+// --- GRAPHQL DEFAULT-BRANCH PACKAGE STATE ---
+// What the default branch says about each package root, in one query: the
+// last commits that touched it and its Makefile, next to the Makefile at the
+// pull request's base. Returns { defaultBranch, packages: Map<root,
+// { commits: [{ sha, subject }], defaultMakefile, baseMakefile }> }, where a
+// Makefile that is not there is null. Raises when the query went unanswered
+// or came back with errors: a null that only stands for a failed field would
+// read as a package the default branch dropped.
+export const PACKAGE_ORIGIN_HISTORY = 30;
+
+export async function graphqlPackageOrigins(token, repoFullname, roots, baseSha, onCall) {
+  const packages = new Map();
+  if (!roots || roots.length === 0) return { defaultBranch: null, packages };
+
+  const slashIndex = repoFullname.indexOf('/');
+  const variables = { o: repoFullname.slice(0, slashIndex), n: repoFullname.slice(slashIndex + 1) };
+  const varDefs = ['$o: String!', '$n: String!'];
+  const historyParts = [];
+  const fileParts = [];
+  roots.forEach((root, i) => {
+    varDefs.push(`$p${i}: String!`, `$d${i}: String!`, `$b${i}: String!`);
+    variables[`p${i}`] = root;
+    variables[`d${i}`] = `HEAD:${root}/Makefile`;
+    variables[`b${i}`] = `${baseSha}:${root}/Makefile`;
+    historyParts.push(`h${i}: history(path: $p${i}, first: ${PACKAGE_ORIGIN_HISTORY}) { nodes { oid messageHeadline } }`);
+    fileParts.push(`d${i}: object(expression: $d${i}) { ... on Blob { text } }`, `b${i}: object(expression: $b${i}) { ... on Blob { text } }`);
+  });
+  const query = `query(${varDefs.join(', ')}) {\n  repository(owner: $o, name: $n) {\n    defaultBranchRef { name }\n    object(expression: "HEAD") {\n      ... on Commit {\n        ${historyParts.join('\n        ')}\n      }\n    }\n    ${fileParts.join('\n    ')}\n  }\n}`;
+
+  const res = await githubApiCall(GRAPHQL_URL, token, 'POST', { query, variables }, 'application/vnd.github+json', { onAttempt: onCall });
+  const repo = res.code === 200 ? res.data?.data?.repository : null;
+  const commit = repo?.object;
+  const defaultBranch = repo?.defaultBranchRef?.name;
+  const errors = Array.isArray(res.data?.errors) ? res.data.errors : [];
+  if (!commit || typeof defaultBranch !== 'string' || defaultBranch === '' || errors.length > 0) {
+    const unanswered = wasAttemptDeclined(res)
+      ? 'was not sent (no request budget left)'
+      : `was not answered in full (HTTP ${res.code}: ${(errors.map(e => e.message).join('; ') || res.raw || '').trim().slice(0, 200)})`;
+    throw new Error(`GraphQL package origin query for ${repoFullname} ${unanswered}`);
+  }
+  roots.forEach((root, i) => {
+    const nodes = commit[`h${i}`]?.nodes;
+    if (!Array.isArray(nodes)) throw new Error(`GraphQL package origin query for ${repoFullname} returned no history for '${root}'`);
+    const text = (blob) => typeof blob?.text === 'string' ? blob.text : null;
+    packages.set(root, {
+      commits: nodes.map(node => ({ sha: node.oid, subject: node.messageHeadline || '' })),
+      defaultMakefile: text(repo[`d${i}`]),
+      baseMakefile: text(repo[`b${i}`])
+    });
+  });
+  return { defaultBranch, packages };
+}
+
 // --- GRAPHQL DEFAULT-BRANCH PATH HISTORY ---
 // Asks the repository's default branch, in one query, how many commits ever
 // touched each path. History rather than presence: a package the default

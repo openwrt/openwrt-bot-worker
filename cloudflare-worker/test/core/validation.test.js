@@ -2352,6 +2352,102 @@ describe('a new package on a release branch', { concurrency: 1 }, () => {
     assert.deepStrictEqual(ownWarnings(prWide.outcome), ownWarnings(split.outcome));
     assert.strictEqual(prWide.outcome.formalityOutputText.match(SECTION)[0], split.outcome.formalityOutputText.match(SECTION)[0]);
   });
+
+  // A commit without the cherry-pick line is looked up on the default branch
+  // before it fails for it.
+  describe('a commit without a cherry-pick line', () => {
+    const MASTER_SHA = 'e'.repeat(40);
+    const bump = (root, from, to) => `diff --git a/${root}/Makefile b/${root}/Makefile\n--- a/${root}/Makefile\n+++ b/${root}/Makefile\n@@ -3,3 +3,3 @@\n PKG_NAME:=foo\n-PKG_VERSION:=${from}\n+PKG_VERSION:=${to}\n PKG_RELEASE:=1\n`;
+    const fixPatch = (root) => `diff --git a/${root}/patches/900-cve.patch b/${root}/patches/900-cve.patch\n--- a/${root}/patches/900-cve.patch\n+++ b/${root}/patches/900-cve.patch\n@@ -1,1 +1,2 @@\n context\n+fix\n`;
+    const makefile = (version) => `PKG_NAME:=foo\nPKG_VERSION:=${version}\nPKG_RELEASE:=1\n`;
+    const unmarked = (subject) => `${subject}\n\nUpdate within the series this branch ships.\n\nSigned-off-by: Jane Doe <jane@example.com>`;
+    // Every root asked about answered with the same state on master.
+    const origins = ({ subjects = [], onMaster, here }) => (body) => {
+      const repository = { defaultBranchRef: { name: 'master' }, object: {} };
+      for (const key of Object.keys(body.variables).filter(k => /^p\d+$/.test(k))) {
+        const i = key.slice(1);
+        repository.object[`h${i}`] = { nodes: subjects.map(subject => ({ oid: MASTER_SHA, messageHeadline: subject })) };
+        repository[`d${i}`] = onMaster === null ? null : { text: makefile(onMaster) };
+        repository[`b${i}`] = { text: makefile(here) };
+      }
+      return { status: 200, json: { data: { repository } } };
+    };
+    const release = (config = {}, over = {}) => ctxFor(config, { baseBranch: 'openwrt-25.12', prTitle: '[25.12] dnsdist: update to 2.0.12', ...over });
+    const cherryErrors = (outcome) => outcome.allFormalityErrors.filter(e => /cherry/i.test(e));
+
+    test('passes with a note when master is past the version', async () => {
+      const { result: outcome, queries } = await withGitHub(origins({ subjects: ['dnsdist: update to 2.1.4'], onMaster: '2.1.4', here: '2.0.11' }),
+        () => runValidations(release(), perCommit(bump('net/dnsdist', '2.0.11', '2.0.12'), unmarked('dnsdist: update to 2.0.12'))));
+      assert.strictEqual(queries.length, 1);
+      assert.deepStrictEqual(cherryErrors(outcome), []);
+      assert.match(outcome.formalityOutputText, /  ℹ️ No cherry-pick line needed: `master` carries `net\/dnsdist` 2\.1\.4, so the update to 2\.0\.12 has no commit there to pick\n/);
+      // No failure means no guidelines label, which is what the stale scan acts on.
+      assert.deepStrictEqual(outcome.allFormalityErrors, []);
+      assert.strictEqual(outcome.formalityChecksIncomplete, false);
+    });
+
+    test('names the commit to cherry-pick when master has the update', async () => {
+      const { result: outcome } = await withGitHub(origins({ subjects: ['dnsdist: update to 2.0.12'], onMaster: '2.0.12', here: '2.0.11' }),
+        () => runValidations(release(), perCommit(bump('net/dnsdist', '2.0.11', '2.0.12'), unmarked('dnsdist: update to 2.0.12'))));
+      const errors = cherryErrors(outcome);
+      assert.strictEqual(errors.length, 1);
+      assert.ok(errors[0].includes(`- This change is on \`master\` as [eeeeeee](https://github.com/openwrt/packages/commit/${MASTER_SHA}). Cherry-pick it instead of committing it again: \`git cherry-pick -x ${MASTER_SHA}\` (A maintainer can override`), errors[0]);
+    });
+
+    test('warns, without failing, about a fix on a package whose version differs from master', async () => {
+      const { result: outcome } = await withGitHub(origins({ subjects: ['nginx: update to 1.28.0'], onMaster: '1.28.0', here: '1.24.0' }),
+        () => runValidations(release({}, { prTitle: '[25.12] nginx: backport security fixes' }), perCommit(fixPatch('net/nginx'), unmarked('nginx: backport security fixes'))));
+      assert.deepStrictEqual(cherryErrors(outcome), []);
+      assert.ok(outcome.allPrWarnings.some(w => w.includes("has no '(cherry picked from commit ...)' line. `net/nginx` is at 1.24.0 here and at 1.28.0 on `master`, so this fix may have no commit to pick. If it comes from there, add the line")), outcome.allPrWarnings.join('\n'));
+    });
+
+    test('keeps the error when the lookup settles nothing', async () => {
+      const { result: outcome } = await withGitHub(origins({ onMaster: '1.24.0', here: '1.24.0' }),
+        () => runValidations(release({}, { prTitle: '[25.12] nginx: fix build' }), perCommit(fixPatch('net/nginx'), unmarked('nginx: fix build'))));
+      assert.strictEqual(cherryErrors(outcome).length, 1);
+      assert.ok(cherryErrors(outcome)[0].includes("must contain the context line: '(cherry picked from commit ...)'"));
+    });
+
+    test('keeps the error when GitHub does not answer', async () => {
+      const { result: outcome, queries } = await withGitHub(() => ({ status: 502, raw: 'Bad Gateway' }),
+        () => runValidations(release(), perCommit(bump('net/dnsdist', '2.0.11', '2.0.12'), unmarked('dnsdist: update to 2.0.12'))));
+      assert.ok(queries.length >= 1);
+      assert.strictEqual(cherryErrors(outcome).length, 1);
+    });
+
+    test('asks nothing at the warning level, with an override or without headroom', async () => {
+      const answer = origins({ onMaster: '2.1.4', here: '2.0.11' });
+      const run = (ctx) => withGitHub(answer, () => runValidations(ctx, perCommit(bump('net/dnsdist', '2.0.11', '2.0.12'), unmarked('dnsdist: update to 2.0.12'))));
+      const overridden = release();
+      overridden.getCommentsScanWithRetry = async () => ({ hasBranchBypassComment: false, hasCherryPickBypassComment: true, existingCommentId: null, incomplete: false, branchOverrideUnverified: false, cherryPickOverrideUnverified: false });
+      for (const ctx of [release({ check_cherry_pick: 'warning' }), overridden, release({}, { used: 30 })]) {
+        const { queries } = await run(ctx);
+        assert.strictEqual(queries.length, 0);
+      }
+    });
+
+    test('finds a commit in a whole pull request patch', async () => {
+      const first = 'a'.repeat(40);
+      const second = 'b'.repeat(40);
+      const part = (sha, subject, diff) => `From ${sha} Mon Sep 17 00:00:00 2001\nFrom: Jane Doe <jane@example.com>\nSubject: [PATCH] ${subject}\n\n---\n${diff}`;
+      const commit = (sha, subject) => ({
+        sha, parents: [{ sha: 'p' }], changed_files: 1,
+        commit: { message: unmarked(subject), author: { name: 'Jane Doe', email: 'jane@example.com' }, committer: { name: 'Jane Doe', email: 'jane@example.com' }, verification: { verified: true } }
+      });
+      const commits = [commit(first, 'dnsdist: update to 2.0.12'), commit(second, 'kea: update to 3.0.4')];
+      const prPatch = part(first, 'dnsdist: update to 2.0.12', bump('net/dnsdist', '2.0.11', '2.0.12')) + part(second, 'kea: update to 3.0.4', bump('net/kea', '3.0.3', '3.0.4'));
+      const { result: outcome, queries } = await withGitHub(origins({ onMaster: '9.9', here: '1.0' }), () => runValidations(
+        release({}, { commits }),
+        {
+          usePrWidePatch: true, prPatch, packageState: { isNewPackage: false, isDroppedPackage: false },
+          commitDetails: commits.map(c => ({ sha: c.sha, html_url: `https://github.com/openwrt/packages/commit/${c.sha}`, fullCommit: c, commitPatch: null, isVerbatim: false, upstreamPatch: null, upstreamSha: null, upstreamFetchError: null }))
+        }));
+      assert.strictEqual(queries.length, 1);
+      assert.deepStrictEqual([queries[0].variables.p0, queries[0].variables.p1], ['net/dnsdist', 'net/kea']);
+      assert.deepStrictEqual(cherryErrors(outcome), []);
+      assert.strictEqual((outcome.formalityOutputText.match(/No cherry-pick line needed/g) || []).length, 2);
+    });
+  });
 });
 
 describe('the subject prefix against what the commit changes', () => {

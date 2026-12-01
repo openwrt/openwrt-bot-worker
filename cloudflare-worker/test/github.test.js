@@ -1,6 +1,6 @@
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert';
-import { githubApiCall, graphqlBatchFetchFiles, graphqlFetchRepoSetup, graphqlFetchRepoLabels, graphqlCheckExistence, graphqlPathHistoryCounts, fetchUserRepoPermission, restCommitFromGraphql, restCommentFromGraphql, wasAttemptDeclined, MAX_ATTEMPTS, GRAPHQL_URL } from '../src/github.js';
+import { githubApiCall, graphqlBatchFetchFiles, graphqlFetchRepoSetup, graphqlFetchRepoLabels, graphqlCheckExistence, graphqlPathHistoryCounts, graphqlPackageOrigins, fetchUserRepoPermission, restCommitFromGraphql, restCommentFromGraphql, wasAttemptDeclined, MAX_ATTEMPTS, GRAPHQL_URL } from '../src/github.js';
 
 describe('graphqlBatchFetchFiles', { concurrency: 1 }, () => {
   let originalFetch;
@@ -1532,5 +1532,62 @@ describe('graphqlPathHistoryCounts', { concurrency: 1 }, () => {
     await assert.rejects(quietly(() => graphqlPathHistoryCounts('token', 'openwrt/packages', ['net/a/Makefile'], () => false)),
       /was not sent \(no request budget left\)/);
     assert.strictEqual(served, 0);
+  });
+});
+
+describe('graphqlPackageOrigins', { concurrency: 1 }, () => {
+  let originalFetch;
+  before(() => { originalFetch = globalThis.fetch; });
+  after(() => { globalThis.fetch = originalFetch; });
+
+  const quietly = async (fn) => {
+    const originalError = console.error;
+    console.error = () => {};
+    try { return await fn(); } finally { console.error = originalError; }
+  };
+  const answer = (repository, errors = null) =>
+    new Response(JSON.stringify({ data: { repository: { defaultBranchRef: { name: 'master' }, ...repository } }, ...(errors ? { errors } : {}) }), { status: 200 });
+
+  test('asks history and both Makefiles for every root in one query', async () => {
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+      requests.push(JSON.parse(options.body));
+      return answer({
+        object: { h0: { nodes: [{ oid: 'm1', messageHeadline: 'dnsdist: update to 2.1.4' }] }, h1: { nodes: [] } },
+        d0: { text: 'PKG_VERSION:=2.1.4\n' }, b0: { text: 'PKG_VERSION:=2.0.11\n' }, d1: null, b1: { text: 'PKG_VERSION:=1.0\n' }
+      });
+    };
+    const res = await graphqlPackageOrigins('token', 'openwrt/packages', ['net/dnsdist', 'net/gone'], 'base123', () => true);
+    assert.strictEqual(requests.length, 1);
+    assert.deepStrictEqual(requests[0].variables, {
+      o: 'openwrt', n: 'packages',
+      p0: 'net/dnsdist', d0: 'HEAD:net/dnsdist/Makefile', b0: 'base123:net/dnsdist/Makefile',
+      p1: 'net/gone', d1: 'HEAD:net/gone/Makefile', b1: 'base123:net/gone/Makefile'
+    });
+    assert.match(requests[0].query, /h0: history\(path: \$p0, first: 30\) \{ nodes \{ oid messageHeadline \} \}/);
+    assert.strictEqual(res.defaultBranch, 'master');
+    assert.deepStrictEqual(res.packages.get('net/dnsdist'), { commits: [{ sha: 'm1', subject: 'dnsdist: update to 2.1.4' }], defaultMakefile: 'PKG_VERSION:=2.1.4\n', baseMakefile: 'PKG_VERSION:=2.0.11\n' });
+    assert.deepStrictEqual(res.packages.get('net/gone'), { commits: [], defaultMakefile: null, baseMakefile: 'PKG_VERSION:=1.0\n' });
+  });
+
+  test('raises on a partial error instead of reading a lost Makefile as a dropped package', async () => {
+    globalThis.fetch = async () => answer(
+      { object: { h0: { nodes: [] } }, d0: null, b0: { text: 'PKG_VERSION:=1.0\n' } },
+      [{ message: 'Something went wrong while executing your query.', path: ['repository', 'd0'] }]);
+    await assert.rejects(quietly(() => graphqlPackageOrigins('token', 'openwrt/packages', ['net/foo'], 'base123', () => true)), /was not answered in full/);
+  });
+
+  test('raises when the attempt is declined or the answer has no history', async () => {
+    let served = 0;
+    globalThis.fetch = async () => { served++; return answer({ object: {}, d0: null, b0: null }); };
+    await assert.rejects(quietly(() => graphqlPackageOrigins('token', 'openwrt/packages', ['net/foo'], 'base123', () => false)), /was not sent \(no request budget left\)/);
+    assert.strictEqual(served, 0);
+    await assert.rejects(quietly(() => graphqlPackageOrigins('token', 'openwrt/packages', ['net/foo'], 'base123', () => true)), /returned no history for 'net\/foo'/);
+  });
+
+  test('sends nothing for no roots', async () => {
+    globalThis.fetch = async () => { throw new Error('no request expected'); };
+    const res = await graphqlPackageOrigins('token', 'openwrt/packages', [], 'base123', () => true);
+    assert.strictEqual(res.packages.size, 0);
   });
 });
