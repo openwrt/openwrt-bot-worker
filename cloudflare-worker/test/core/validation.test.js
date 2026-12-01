@@ -1969,6 +1969,26 @@ new file mode 100644
     assert.strictEqual(introduced.patchesReportedFinding, true);
   });
 
+  // The commit edits one old patch more than upstream did. Only that one is
+  // news, the files both edit are upstream's.
+  test('names only the old patches of a backport that upstream did not edit', async () => {
+    const chunk = (name) => `diff --git a/package/utils/foo/patches/${name} b/package/utils/foo/patches/${name}\n--- a/package/utils/foo/patches/${name}\n+++ b/package/utils/foo/patches/${name}\n@@ -10,2 +10,2 @@\n-old\n+new\n`;
+    const files = ['010-a.patch', '020-b.patch', '030-c.patch'];
+    const loader = { ...ctxFor({}).fileBatchLoader, fetchFileContentCached: async () => 'From: Jane Doe <jane@example.com>\nSubject: [PATCH] fix\n' };
+    const ctx = ctxFor({ check_patch_refresh: false }, { isBackportPr: true, baseBranch: 'openwrt-24.10', fileBatchLoader: loader });
+    const run = (upstream) => runValidations(ctx, perCommit(files.map(chunk).join(''), {
+      upstreamPatch: upstream.map(chunk).join(''),
+      upstreamSha: '0987654321098765432109876543210987654321'
+    }));
+    const headerWarnings = (outcome) => outcome.allPrWarnings.filter(w => /embedded patch file/i.test(w));
+
+    assert.deepStrictEqual(headerWarnings(await run(files)), []);
+    const [one, ...rest] = headerWarnings(await run(files.slice(0, 2)));
+    assert.deepStrictEqual(rest, []);
+    assert.match(one, /- ⚠️ Embedded patch file 'package\/utils\/foo\/patches\/030-c\.patch' is missing /);
+    assert.match(headerWarnings(await run([]))[0], /- ⚠️ 3 embedded patch files are missing /);
+  });
+
   test('reports a warning in a pull request audited as one diff', async () => {
     const commits = [{ sha: 'a'.repeat(40), parents: [{ sha: 'p' }], changed_files: 1, commit: { message: 'foo: add a fix' } }];
     const prPatch = `From ${'a'.repeat(40)} Mon Sep 17 00:00:00 2001\nFrom: A <a@b.c>\nDate: Mon, 1 Sep 2026 10:00:00 +0200\nSubject: [PATCH] foo: add a fix\n\n---\n${gitFormatted.slice(1)}`;

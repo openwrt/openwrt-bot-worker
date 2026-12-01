@@ -3557,7 +3557,9 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
     }
     // Over a third of the patches in the OpenWrt trees predate the rule.
     // Editing one inherits a problem its author did not create, so it is
-    // reported without blocking the change.
+    // reported without blocking the change. One file per warning keeps the
+    // backport filter able to drop a single one. They are folded into one list
+    // at render time (see groupInheritedPatches).
     return { warning: `Embedded patch file '${patchFile}' is missing ${names(missing)}. It predates this pull request, so this does not block it. ${howToFix}` };
   }
 
@@ -3592,6 +3594,35 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
 
   // A file that was skipped was not checked, so the result is not a pass.
   return { errors, warnings, successes, skipped, incomplete: skipped.length > 0 };
+}
+
+const INHERITED_PATCH_WARNING = /^Embedded patch file '(.+?)' is missing (.+?)\. It predates this pull request, so this does not block it\. (.+)$/;
+const INHERITED_PATCHES_LISTED = 10;
+
+// Old patches that miss the same headers share one warning: a refresh of a
+// long series used to repeat the sentence once per file.
+export function groupInheritedPatches(warnings) {
+  const groups = new Map();
+  const others = [];
+  for (const warning of warnings) {
+    const [, file, missing, howToFix] = warning.match(INHERITED_PATCH_WARNING) || [];
+    if (!file) {
+      others.push(warning);
+      continue;
+    }
+    const key = `${missing}\n${howToFix}`;
+    if (!groups.has(key)) groups.set(key, { missing, howToFix, files: [], first: warning });
+    groups.get(key).files.push(file);
+  }
+  const grouped = [...groups.values()].map(({ missing, howToFix, files, first }) => {
+    if (files.length === 1) return first;
+    // Sorted, so the list does not follow the order of the chunks.
+    const quoted = files.sort().map(file => `'${file}'`);
+    const listed = quoted.slice(0, INHERITED_PATCHES_LISTED).join(', ') +
+      (quoted.length > INHERITED_PATCHES_LISTED ? ` and ${quoted.length - INHERITED_PATCHES_LISTED} more` : '');
+    return `${quoted.length} embedded patch files are missing ${missing}: ${listed}. They predate this pull request, so this does not block it. ${howToFix}`;
+  });
+  return [...grouped, ...others];
 }
 
 // What an embedded patch needs for 'git am'. The envelope is required because
