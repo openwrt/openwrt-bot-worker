@@ -1125,3 +1125,47 @@ describe('validatePkgReleaseBumps lookups', () => {
     assertNoErrors(res);
   });
 });
+
+describe('validatePkgReleaseBumps cosmetic changes', () => {
+  const MAKEFILE = 'PKG_NAME:=foo\nPKG_VERSION:=1.0\nPKG_RELEASE:=1\n';
+  const fetchMakefile = makefileAt('net/foo', MAKEFILE);
+  const change = (file, removed, added) => validatePkgReleaseBumps([{
+    fullCommit: makeCommit('foo: change a file'),
+    commitPatch: [
+      `diff --git a/net/foo/${file} b/net/foo/${file}`, `--- a/net/foo/${file}`, `+++ b/net/foo/${file}`, '@@ -1,3 +1,3 @@',
+      ...removed.map(line => `-${line}`), ...added.map(line => `+${line}`), ''
+    ].join('\n')
+  }], { ...CONFIG, check_pkg_release: true }, fetchMakefile, fetchMakefile);
+
+  for (const [what, file, removed, added] of [
+    ['a configure option', 'Makefile', ['\t--disable-ssl \\'], ['\t--enable-ssl \\']],
+    ['a preprocessor line in C', 'src/foo.c', ['#define PORT 80'], ['#define PORT 443']],
+    ['a pointer assignment in C', 'src/foo.c', ['\t*len = 1;'], ['\t*len = 2;']],
+    ['code before a comment in C', 'src/foo.c', ['\tx = 1; /* on */'], ['\tx = 0; /* on */']],
+    ['code after a comment in C', 'src/foo.c', ['\t/* on */ x = 1;'], ['\t/* on */ x = 0;']],
+    ['a case arm in a script', 'files/foo.init', ['\t*) return 0 ;;'], ['\t*) return 1 ;;']],
+    ['a shebang', 'files/foo.sh', ['#!/bin/ash'], ['#!/bin/sh']],
+    ['a kernel style option', 'files/foo.config', ['# CONFIG_FOO is not set'], ['# CONFIG_BAR is not set']],
+    ['a README deeper in the package', 'files/www/README', ['old'], ['new']]
+  ]) {
+    test(`asks for a bump after ${what} changed`, async () => {
+      assertErrorIncludes(await change(file, removed, added), 'content changed without a PKG_RELEASE or version bump');
+    });
+  }
+
+  for (const [what, file, removed, added] of [
+    ['a comment in a script', 'files/foo.init', ['\t# old'], ['\t# new', '']],
+    ['a comment in a Makefile', 'Makefile', ['# old'], ['# new']],
+    ['a line comment in C', 'src/foo.c', ['// old'], ['// new']],
+    ['a block comment in C', 'src/foo.h', ['/* old', ' * text', '   end */'], ['/* new', ' *', ' * text */']],
+    ['a comment in Lua', 'files/foo.lua', ['-- old'], ['-- new']],
+    ['the README next to the Makefile', 'README.md', ['old'], ['**new**']],
+    ['the README in files/', 'files/README.md', ['old'], ['new']]
+  ]) {
+    test(`asks for nothing after ${what} changed`, async () => {
+      const res = await change(file, removed, added);
+      assertNoErrors(res);
+      assertSuccessIncludes(res, 'only minor/cosmetic updates');
+    });
+  }
+});
