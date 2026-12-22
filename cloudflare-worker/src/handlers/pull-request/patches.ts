@@ -4,6 +4,7 @@ import {
   normalizeDiff
 } from '../../core/patch-utils.ts';
 import { CHERRY_PICK_MARKER } from '../../core/policy.ts';
+import { findCommitOrigins, ORIGIN_LOOKUP_ATTEMPTS } from '../../core/commit-origin.ts';
 import { collectPackageMakefiles } from '../../validators.js';
 import { wasAttemptDeclined } from '../../github.js';
 import type { PullRequestContext } from './context.ts';
@@ -17,7 +18,7 @@ export interface CommitDetail {
   upstreamPatch: string | null;
   upstreamSha: string | null;
   upstreamFetchError: string | null;
-  // The cherry-picked commit, when GitHub says this repository has no such commit.
+  // The cherry-picked commit, when no trusted branch of this repository has it.
   upstreamNotInRepo: string | null;
 }
 
@@ -200,7 +201,10 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
       // verbatim match, but the upstream diff is still what the release-bump
       // and style audits filter the downstream findings against, and in
       // PR-wide mode no commit has a patch of its own.
-      if (match && client.hasHeadroom && !client.hasHeadroom()) {
+      // The origin lookup below needs its attempts too: without it none of the
+      // comparisons made here would count.
+      const attemptsLeft = client.budget.limit - client.budget.reserve - client.budget.used;
+      if (match && attemptsLeft <= ORIGIN_LOOKUP_ATTEMPTS) {
         counts.comparisonSkips++;
       } else if (match) {
         const targetSha = match[1];
@@ -208,7 +212,7 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
         const upstreamUrl = `https://api.github.com/repos/${repoFullname}/commits/${targetSha}`;
         // Silent, because a 422 is an expected answer here. A failure it also
         // hides is logged below.
-        const upstreamRes = await client.optionalApiCall(upstreamUrl, 'GET', null, 'application/vnd.github.patch', { silent: true });
+        const upstreamRes = await client.optionalApiCall(upstreamUrl, 'GET', null, 'application/vnd.github.patch', { silent: true, leave: ORIGIN_LOOKUP_ATTEMPTS });
         if (upstreamRes && upstreamRes.code === 200) {
           if (!fileBatchLoader.hasRefSource(targetSha)) {
             fileBatchLoader.setRefSource(targetSha, 'base');
@@ -298,6 +302,8 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
     }
   }
 
+  await confirmUpstreamOrigins(ctx, commitDetails, upstreamCounts);
+
   const scannedPatches = usePrWidePatch
     ? [prPatch]
     : commitDetails.map(item => item.commitPatch);
@@ -337,4 +343,38 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
     removedPackageMakefiles,
     splitCommitPatches
   };
+}
+
+// Only a commit that a trusted branch of this repository contains counts as the
+// original of a backport. Any other backport is checked in full.
+async function confirmUpstreamOrigins(
+  ctx: PullRequestContext,
+  commitDetails: CommitDetail[],
+  counts: UpstreamCounts
+): Promise<void> {
+  const { client, repoFullname } = ctx;
+  // The patch names the commit in full, which the marker does not have to.
+  const fullSha = (item: CommitDetail): string =>
+    item.upstreamPatch?.match(/^From ([0-9a-f]{40}) /)?.[1] || item.upstreamSha!;
+  const compared = commitDetails.filter(item => item.upstreamPatch !== null && item.upstreamSha);
+  if (compared.length === 0) return;
+
+  const { onBranch, declined } = await findCommitOrigins(repoFullname, compared.map(fullSha), client.optionalApiCall);
+  for (const item of compared) {
+    const confirmed = onBranch.get(fullSha(item));
+    if (confirmed) continue;
+    const upstreamSha = item.upstreamSha!;
+    item.isVerbatim = false;
+    item.upstreamPatch = null;
+    item.upstreamSha = null;
+    if (confirmed === false) {
+      counts.notInRepo++;
+      item.upstreamNotInRepo = upstreamSha;
+    } else if (declined) {
+      counts.comparisonSkips++;
+    } else {
+      counts.fetchFailures++;
+      item.upstreamFetchError = `Could not confirm that upstream commit ${upstreamSha.slice(0, 7)} is on a branch of ${repoFullname}`;
+    }
+  }
 }

@@ -4,6 +4,7 @@ import worker from '../src/index.js';
 import { handleScheduled, hasRealActivitySince } from '../src/stale.js';
 import { githubApiCall } from '../src/github.js';
 import { calculateHmac, parseGraphqlRequest, graphqlResponse, graphqlLabelsHandler } from './github-mocks.js';
+import { graphqlOriginHandler } from './github-mocks.js';
 
 // --- STALE SCAN GRAPHQL MOCKING HELPERS ---
 // The daily scan asks GitHub two GraphQL questions per repository: the repo
@@ -2474,7 +2475,7 @@ describe('Backport Cherry-pick and Bypass Validation', () => {
     assert.strictEqual(prFetched, false);
   });
 
-  async function sendBackportWebhookPR(prTitle, baseBranch, commitMessage, prPatchContent, upstreamPatchContent = null, envOverrides = {}) {
+  async function sendBackportWebhookPR(prTitle, baseBranch, commitMessage, prPatchContent, upstreamPatchContent = null, envOverrides = {}, upstreamBranches = ['main']) {
     postedCheckRuns = [];
     fetchMock = async (url, options) => {
       if (url.includes('/access_tokens')) {
@@ -2488,6 +2489,7 @@ describe('Backport Cherry-pick and Bypass Validation', () => {
         }), { status: 200 });
       }
       { const lr = graphqlLabelsHandler(url, options, []); if (lr) return lr; }
+      { const origin = graphqlOriginHandler(url, options, () => upstreamBranches); if (origin) return origin; }
       if (url.includes('/issues/123/comments') && (!options || options.method === 'GET')) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
@@ -2679,10 +2681,43 @@ index 123456..789012 100644
     assert.strictEqual(response.status, 200);
     const commitCheck = postedCheckRuns.find(cr => cr.name === 'FormalityCheck / Git & Commits');
     assert.notStrictEqual(commitCheck.conclusion, 'neutral', commitCheck.output.text);
-    assert.match(commitCheck.output.text, /Commit a1b2c3d from the cherry-pick line is not in test\/repo/);
+    assert.match(commitCheck.output.text, /Commit a1b2c3d from the cherry-pick line is not on the default branch or a recent release branch of test\/repo/);
     const makefileCheck = postedCheckRuns.find(cr => cr.name === 'FormalityCheck / OpenWrt Makefiles');
     assert.match(makefileCheck.output.text, /foo.*must not contain any spaces/);
   });
+
+  for (const [name, branches, conclusion] of [
+    ['compares a backport with a commit of a release branch', ['openwrt-25.12'], 'success'],
+    ['checks a backport in full when no trusted branch has the commit it names', [], 'failure'],
+    ['leaves the comparison open when the branches could not be asked', null, 'neutral']
+  ]) {
+    test(name, async () => {
+      const patch = `From a1b2c3d4e5f61111222233334444555566667777 Mon Sep 17 00:00:00 2001
+From: John Doe <john@doe.com>
+Subject: mypkg: update to 1.2.3
+
+diff --git a/package/utils/mypkg/Makefile b/package/utils/mypkg/Makefile
+index 123456..789012 100644
+--- a/package/utils/mypkg/Makefile
++++ b/package/utils/mypkg/Makefile
+@@ -1,5 +1,5 @@
++define Package/mypkg/conffiles
++ /etc/config/foo
++endef
+`;
+      await sendBackportWebhookPR(
+        'mypkg: update to 1.2.3',
+        'openwrt-24.10',
+        'mypkg: update to 1.2.3\n\n(cherry picked from commit a1b2c3d4e5f61111222233334444555566667777)\n\nSigned-off-by: John Doe <john@doe.com>',
+        patch, patch, {}, branches
+      );
+      const check = (suffix) => postedCheckRuns.find(cr => cr.name === `FormalityCheck / ${suffix}`);
+      const verbatim = /matches upstream commit verbatim/.test(check('Git & Commits').output.text);
+      assert.strictEqual(verbatim, conclusion === 'success');
+      assert.strictEqual(check('OpenWrt Makefiles').conclusion, conclusion === 'success' ? 'success' : 'failure');
+      assert.strictEqual(check('Git & Commits').conclusion, conclusion === 'neutral' ? 'neutral' : 'success');
+    });
+  }
 
   test('skips the upstream comparison when the subrequest budget is exhausted', async () => {
     const prPatchContent = `From: John Doe <john@doe.com>
