@@ -25,6 +25,7 @@ import {
   MBOX_ENVELOPE_PATTERN
 } from '../../core/patch-utils.ts';
 import { CHERRY_PICK_MARKER } from '../../core/policy.ts';
+import { escapeReport } from '../../core/markdown.ts';
 import { graphqlPathHistoryCounts, GITHUB_PR_COMMIT_LIMIT } from '../../github.js';
 import type { PullRequestContext } from './context.ts';
 import type { ResolvedPatchesResult, CommitDetail } from './patches.ts';
@@ -907,20 +908,23 @@ export async function runValidations(
     makefileOutputText += "\n";
   }
 
+  // Subjects, names, paths and file lines of the author are all through these
+  // texts, so they are escaped once here, whichever check put them in.
+  const escape = (text: string): string => escapeReport(text, repoFullname);
   return {
-    allFormalityErrors,
-    allPrWarnings,
-    allMakefileErrors,
-    allPatchesErrors,
-    formalityOutputText,
-    makefileOutputText,
-    patchesOutputText,
-    patchesHeading,
+    allFormalityErrors: allFormalityErrors.map(escape),
+    allPrWarnings: allPrWarnings.map(escape),
+    allMakefileErrors: allMakefileErrors.map(escape),
+    allPatchesErrors: allPatchesErrors.map(escape),
+    formalityOutputText: escape(formalityOutputText),
+    makefileOutputText: escape(makefileOutputText),
+    patchesOutputText: escape(patchesOutputText),
+    patchesHeading: escape(patchesHeading),
     patchChecksIncomplete,
     makefileChecksIncomplete,
     formalityChecksIncomplete,
     makefileReportedFinding,
     patchesReportedFinding,
-    unreadPatchNotes
+    unreadPatchNotes: new Set([...unreadPatchNotes].map(escape))
   };
 }
