@@ -30,14 +30,14 @@ GitHub lists at most 250 commits of a pull request. The check run says so when c
 *   **Init scripts** (`check_init_scripts`, warning): a new init script without `#!/bin/sh /etc/rc.common` or a `START=` priority.
 *   **Conffiles** (`check_conffiles`): a file installed into `/etc` with `INSTALL_CONF`, or into `/etc/config`, that the package's conffiles list leaves out, and a malformed conffiles entry.
 *   **UCI files** (`check_uci_config`): a file installed into `/etc/config` that is not valid UCI.
-*   **Line endings** (`check_crlf`): CRLF line endings.
+*   **Line endings** (`check_crlf`): CRLF line endings, except inside a `.patch` or `.diff`.
 *   **Trailing newline** (`check_trailing_newline`): a file that does not end with a newline. Symlinks are exempt.
 *   **Binary files** (`check_binary_files`): a file git treats as binary. Deleting one is always allowed.
-*   **PKG_RELEASE** (`check_pkg_release`, warning): a new package whose `PKG_RELEASE` is not 1, a version update that does not reset it to 1 and a package change with neither a version nor a release bump. Packages built on `u-boot.mk`, `trusted-firmware-a.mk`, `optee-os.mk` or `luci.mk` never use `PKG_RELEASE` and are not asked for one.
+*   **PKG_RELEASE** (`check_pkg_release`, warning): a new package whose `PKG_RELEASE` is not 1, a version update that does not reset it to 1, unless the package never had one, and a package change with neither a version nor a release bump. Packages built on `u-boot.mk`, `trusted-firmware-a.mk`, `optee-os.mk` or `luci.mk` never use `PKG_RELEASE` and are not asked for one.
 *   **PKG_HASH** (`check_pkg_hash`, warning): a version change that keeps the old checksum, and a new package without one. A checksum the build cannot use is always an error.
 *   **Source pin** (`check_pkg_source_pin`, warning): a `PKG_SOURCE_DATE` that is not a `YYYY-MM-DD` date, and a `PKG_SOURCE_VERSION` that is a branch name or an abbreviated hash.
 *   **DTS checklist** (`check_dts_checklist`, warning): an added device tree without an SPDX header, with a redundant `default-state = "off"` on a GPIO LED, with the old `label = "color:function"` LED naming or with the deprecated `qcom,ath10k-calibration-variant` / `qcom,ath11k-calibration-variant` instead of `qcom,calibration-variant`.
-*   **Makefile style**: a space after `:=` (`check_space_after_assignment`), `=` where `:=` belongs (`check_missing_colon`), wrong indentation (`check_makefile_indentation`) and `$(PKG_NAME)` in a `define`, `call` or `eval` (`check_pkg_name_reuse`).
+*   **Makefile style**: a space after `:=` (`check_space_after_assignment`, in `target/linux` only for `PKG_*` variables), `=` where `:=` belongs (`check_missing_colon`), wrong indentation (`check_makefile_indentation`) and `$(PKG_NAME)` in a `define`, `call` or `eval` (`check_pkg_name_reuse`).
 *   **Source archive name**: a `PKG_SOURCE` that starts with the version, such as `$(PKG_VERSION).tar.gz`. The archive is saved under that name in `dl/` and on the download mirror, so it needs the package name.
 *   **Dead package variables**: a per-package variable such as `TITLE` or `DEPENDS` set at the top level, where the build system ignores it.
 *   **Buildbot default** (`check_buildbot_default`, warning): a feed package that adds itself to buildbot images through `DEFAULT`. Not checked in openwrt/openwrt.

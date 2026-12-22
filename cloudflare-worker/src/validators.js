@@ -2949,7 +2949,9 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
     let assignmentCheckRun = false;
     let assignmentErrors = 0;
 
-    for (const { lines } of getMakefileChunks()) {
+    for (const { filePath, lines } of getMakefileChunks()) {
+      // Device and image variables there are written `DEVICE_VENDOR := Foo`.
+      const isTargetMakefile = filePath.startsWith('target/linux/');
       for (const line of lines) {
         if (line.startsWith('+')) {
           const contentLine = line.slice(1);
@@ -2978,7 +2980,7 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
                             `  + ${indent}${varName}:=${varValue.trim()}\n` +
                             `  \`\`\``);
               }
-            } else if (CONFIG.check_space_after_assignment && op === ':=') {
+            } else if (CONFIG.check_space_after_assignment && op === ':=' && (!isTargetMakefile || varName.startsWith('PKG_'))) {
               if (/^[\t ]/.test(varValue) && varValue.trim() !== '\\') {
                 assignmentErrors++;
                 errors.push(`- Makefile line '${contentLine.trim()}' has a space after ':='. Use '${varName}:=${varValue.trim()}' without leading spaces.\n` +
@@ -3288,9 +3290,14 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
   }
 
   if (CONFIG.check_crlf) {
-    if (/^\+.*\r$/m.test(commitPatch)) {
-      errors.push("- Windows style line endings (CRLF) detected inside added source lines. Use UNIX (LF) formatting exclusively");
-    } else {
+    // A patch for a file with CRLF line endings has to carry them to apply.
+    const crlfFiles = Object.entries(collectFileLineChanges(commitPatch))
+      .filter(([file, { added }]) => !/\.(?:patch|diff)$/.test(file) && added.some(line => line.endsWith('\r')))
+      .map(([file]) => file);
+    for (const file of crlfFiles) {
+      errors.push(`- File '${file}' has Windows style line endings (CRLF) in added lines. Use UNIX (LF) formatting exclusively`);
+    }
+    if (crlfFiles.length === 0) {
       successes.push("✅ File additions contain clean UNIX (LF) line termination");
     }
   }
@@ -4883,6 +4890,11 @@ export async function validatePkgReleaseBumps(commitDetails, CONFIG, fetchFileCo
       // update to 18.1.7") and equivalent to resetting it to 1.
       if (isHostToolRoot && headRelease === null) {
         return { errors: [], successes: [`✅ Package \`${pkgRoot}\` version updated to '${headVersion || headSourceVer || headSourceDate}'; host-side build tools without PKG_RELEASE don't require a reset to 1`] };
+      }
+      // The build does without a PKG_RELEASE, so a package that never had one
+      // has nothing to reset.
+      if (headRelease === null && baseRelease === null) {
+        return { errors: [], successes: [`✅ Package \`${pkgRoot}\` version updated to '${headVersion || headSourceVer || headSourceDate}'; it never had a PKG_RELEASE, so there is nothing to reset`] };
       }
       if (isReleaseExempt) {
         return { errors: [], successes: [`✅ Package \`${pkgRoot}\` version updated to '${headVersion || headSourceVer || headSourceDate}'; packages on a shared helper without PKG_RELEASE don't require a reset to 1`] };

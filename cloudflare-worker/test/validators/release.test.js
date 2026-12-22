@@ -284,6 +284,33 @@ diff --git a/package/utils/bash/Makefile b/package/utils/bash/Makefile
       success: "version updated to '5.3' and PKG_RELEASE correctly reset to 1"
     },
     {
+      name: 'passes when version updated and the package never had a PKG_RELEASE',
+      root: 'package/utils/bash',
+      patch: `
+diff --git a/package/utils/bash/Makefile b/package/utils/bash/Makefile
++++ b/package/utils/bash/Makefile
+-PKG_VERSION:=5.2
++PKG_VERSION:=5.3
+`,
+      head: 'PKG_NAME:=bash\nPKG_VERSION:=5.3\n',
+      base: 'PKG_NAME:=bash\nPKG_VERSION:=5.2\n',
+      success: 'it never had a PKG_RELEASE, so there is nothing to reset'
+    },
+    {
+      name: 'fails when version updated and PKG_RELEASE is dropped',
+      root: 'package/utils/bash',
+      patch: `
+diff --git a/package/utils/bash/Makefile b/package/utils/bash/Makefile
++++ b/package/utils/bash/Makefile
+-PKG_VERSION:=5.2
+-PKG_RELEASE:=2
++PKG_VERSION:=5.3
+`,
+      head: 'PKG_NAME:=bash\nPKG_VERSION:=5.3\n',
+      base: 'PKG_NAME:=bash\nPKG_VERSION:=5.2\nPKG_RELEASE:=2\n',
+      error: "but PKG_RELEASE was not reset to 1 (currently: 'not defined')"
+    },
+    {
       name: 'fails when version updated but PKG_RELEASE is not reset to 1',
       root: 'package/utils/bash',
       patch: `
