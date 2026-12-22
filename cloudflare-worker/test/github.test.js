@@ -426,6 +426,21 @@ describe('graphqlFetchRepoSetup', { concurrency: 1 }, () => {
     assert.strictEqual(setup.configFailed, false);
   });
 
+  test('tells a file without text from a missing one', async () => {
+    fetchMock = () => setupResponse({
+      labels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+      cfg: { text: null },
+      labeler: { text: null }
+    });
+
+    const { result: setup } = await quietWarnings(() => graphqlFetchRepoSetup(
+      'token', 'openwrt/openwrt', 'main', '.github/formalities.json', '.github/labeler.yml'
+    ));
+
+    assert.strictEqual(setup.configNotText, true);
+    assert.strictEqual(setup.labelerFailed, true);
+  });
+
   test('marks no file when the partial error happened somewhere else entirely', async () => {
     fetchMock = () => setupResponseWithErrors({
       labels: { nodes: [{ name: 'bug' }], pageInfo: { hasNextPage: false, endCursor: null } },

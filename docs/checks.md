@@ -51,6 +51,8 @@ GitHub lists at most 250 commits of a pull request. The check run says so when c
 
 A check run that found nothing but could not inspect everything, because the pull request was too large for the API budget, reports the neutral conclusion *Partially checked* instead of a pass. The same goes for a changed file whose name the bot cannot read. It does not block merging. A check run that found problems still fails.
 
+When `.github/formalities.json` cannot be read or parsed, all three check runs report *Partially checked* until it is fixed, and the bot adds no label or comment, because the repository's own settings are unknown.
+
 ## Overrides
 
 A maintainer allows a pull request from a protected branch with a comment containing `[allow branch]`, and a commit without the cherry-pick marker with `[allow cherry-pick]`. A maintainer who opens the pull request can put the same text in its description instead. Comments by maintainers also re-run the checks.

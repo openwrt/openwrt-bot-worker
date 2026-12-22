@@ -378,7 +378,7 @@ describe('issue labeller subrequest budget', () => {
   // blob the way a partial GraphQL error does: HTTP 200, the other field
   // served, and an error naming the lost one. A null `labellerYml` is a
   // repository that genuinely ships no rules file.
-  function stubIssuesApi({ labellerYml = INVALID_FORMAT_YML, commentPages = [[]], repoLabels = ['invalid'], configFailures = 0, existenceFailures = 0, lostField = null } = {}) {
+  function stubIssuesApi({ labellerYml = INVALID_FORMAT_YML, commentPages = [[]], repoLabels = ['invalid'], configFailures = 0, existenceFailures = 0, lostField = null, notText = null } = {}) {
     const requests = [];
     let configCalls = 0;
     let existenceCalls = 0;
@@ -398,6 +398,7 @@ describe('issue labeller subrequest budget', () => {
             f0: { oid: 'cfg', text: '{"enable_issue_labeller": true}', isBinary: false },
             f1: labellerYml === null ? null : { oid: 'yml', text: labellerYml, isBinary: false }
           };
+          if (notText) Object.assign(repo0[notText], { text: null, isBinary: true });
           if (!lostField) return json({ data: { repo0 } });
           delete repo0[lostField];
           return json({
@@ -590,6 +591,17 @@ describe('issue labeller subrequest budget', () => {
       await assert.rejects(() => runIssuesEvent({}), /formalities\.json in openwrt\/openwrt was lost to a partial GraphQL error/);
       assert.deepStrictEqual(issueWrites(requests), []);
     });
+
+    for (const [field, file] of [['f0', 'formalities.json'], ['f1', 'issue-labeller.yml']]) {
+      test(`a ${file} that is not a text file does not read as missing`, async (t) => {
+        const realFetch = globalThis.fetch;
+        t.after(() => { globalThis.fetch = realFetch; });
+        const requests = stubIssuesApi({ notText: field });
+
+        await assert.rejects(() => runIssuesEvent({}), /not a text file/);
+        assert.deepStrictEqual(issueWrites(requests), []);
+      });
+    }
 
     test('an issue-labeller.yml lost in transit does not fall back to the shipped rules', async (t) => {
       const realFetch = globalThis.fetch;

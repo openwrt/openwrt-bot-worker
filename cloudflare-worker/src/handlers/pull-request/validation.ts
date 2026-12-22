@@ -92,10 +92,8 @@ export async function runValidations(
   let formalityChecksIncomplete = false;
   const unreadPatchNotes = new Set<string>();
 
-  if (configError) {
-    const configWarning = ctx.configPartial
-      ? `Some settings in \`.github/formalities.json\` in this repository could not be read (${configError}), so those settings ran with their default value instead of the configured one. Every other setting in the file was used. Fix the file on the default branch — this pull request is not the cause.`
-      : `\`.github/formalities.json\` in this repository could not be read (${configError}), so every check ran with its default setting instead of the configured one. Fix the file on the default branch — this pull request is not the cause.`;
+  if (configError && ctx.configPartial) {
+    const configWarning = `Some settings in \`.github/formalities.json\` in this repository could not be read (${configError}), so those settings ran with their default value instead of the configured one. Every other setting in the file was used. Fix the file on \`${baseBranch}\` — this pull request is not the cause.`;
     formalityOutputText += `⚠️ Warning: ${configWarning}\n\n`;
     allPrWarnings.push(`**Repository Configuration**:\n- ⚠️ ${configWarning}`);
   }
@@ -216,7 +214,7 @@ export async function runValidations(
 
   let makefileChecksIncomplete = false;
 
-  // A config GitHub would not serve is not a repository without one: every
+  // A config that could not be read is not a repository without one: every
   // check in this run read DEFAULT_CONFIG, so none of the three audits can
   // report a verdict on rules this repository may have written differently -
   // or switched off. All three say so in their own body: a check that reports
@@ -224,7 +222,7 @@ export async function runValidations(
   // not there. The labeler rules are reported the same way: labels they would
   // have added are missing, which is not the same as having none.
   if (ctx.configUnread) {
-    const unreadWarning = `\`.github/formalities.json\` in this repository could not be read (the setup query came back with a partial error), so every check ran with its default setting instead of the configured one. What follows is what could be verified, not a verdict on the rest. Re-running the checks may well succeed.`;
+    const unreadWarning = `\`.github/formalities.json\` in this repository could not be read (${configError || 'the setup query came back with a partial error'}), so every check ran with its default setting instead of the configured one. What follows is what the default rules found, not a verdict on this pull request. ${configError ? `Fix the file on \`${baseBranch}\` — this pull request is not the cause.` : 'Re-running the checks may well succeed.'}`;
     formalityOutputText += `⚠️ Warning: ${unreadWarning}\n\n`;
     makefileOutputText += `⚠️ Warning: ${unreadWarning}\n\n`;
     patchesOutputText += `⚠️ Warning: ${unreadWarning}\n\n`;

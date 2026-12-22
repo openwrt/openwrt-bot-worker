@@ -2914,6 +2914,19 @@ index 123456..789012 100644
     }
   });
 
+  test('issues: a config that does not parse fails the delivery instead of reading as disabled', async () => {
+    try {
+      const { response, requests } = await sendIssuesWebhook('opened',
+        { number: 9, body: '### Release\n\n24.10-SNAPSHOT', labels: [{ name: 'to-triage' }], author_association: 'NONE' },
+        { formalities: '{"enable_issue_labeller": true,}' }
+      );
+      assert.strictEqual(response.status, 500);
+      assert.ok(!requests.some(r => r.url.includes('/issues/9/')));
+    } finally {
+      fetchMock = null;
+    }
+  });
+
   test('issues: label listing is skipped when there is nothing to add', async () => {
     try {
       // No trigger label, no invalid label, no _require_form: the labeller
