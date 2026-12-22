@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
-import { parseYaml, globToRegex, matchFiles, getLabelsForChangedFiles, normalizePath, getAllChangedFiles } from '../src/labeler.js';
+import { parseYaml, globToRegex, matchFiles, getLabelsForChangedFiles, normalizePath } from '../src/labeler.js';
 
 describe('labeler unit tests', () => {
   describe('normalizePath', () => {
@@ -8,25 +8,6 @@ describe('labeler unit tests', () => {
       assert.strictEqual(normalizePath('./foo/bar'), 'foo/bar');
       assert.strictEqual(normalizePath('/foo/bar'), 'foo/bar');
       assert.strictEqual(normalizePath('foo/bar'), 'foo/bar');
-    });
-  });
-
-  describe('getAllChangedFiles', () => {
-    test('extracts added, modified, and deleted files from patch', () => {
-      const patch = `
-diff --git a/target/linux/airoha/Makefile b/target/linux/airoha/Makefile
---- a/target/linux/airoha/Makefile
-+++ b/target/linux/airoha/Makefile
-@@ -1,3 +1,4 @@
-diff --git a/deleted/file b/deleted/file
---- a/deleted/file
-+++ /dev/null
-diff --git a/added/file b/added/file
---- /dev/null
-+++ b/added/file
-`;
-      const expected = ['target/linux/airoha/Makefile', 'deleted/file', 'added/file'];
-      assert.deepStrictEqual(getAllChangedFiles(patch).sort(), expected.sort());
     });
   });
 

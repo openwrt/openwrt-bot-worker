@@ -240,6 +240,20 @@ export async function runValidations(
     allPrWarnings.push(`**Repository Configuration**:\n- ⚠️ ${labelerWarning}`);
   }
 
+  const patchGaps = [
+    ...(patchesResult.unreadFileNames ? ['This pull request changes a file whose name has a control character in it or is not valid UTF-8. No check could read that file. Rename it to have it checked.'] : []),
+    ...(patchesResult.patchHasQuotedDiff ? ['A commit message quotes a diff that could not be told from the real one, so the checks may have read the wrong files. Remove the quoted diff from the message to have the commit checked.'] : [])
+  ];
+  for (const gap of patchGaps) {
+    formalityOutputText += `⚠️ Warning: ${gap}\n\n`;
+    makefileOutputText += `⚠️ Warning: ${gap}\n\n`;
+    patchesOutputText += `⚠️ Warning: ${gap}\n\n`;
+    allPrWarnings.push(`**Changed Files**:\n- ⚠️ ${gap}`);
+    formalityChecksIncomplete = true;
+    makefileChecksIncomplete = true;
+    patchChecksIncomplete = true;
+  }
+
   // Whether an audit found anything is recorded here, where it is rendered,
   // rather than read back out of the markdown: only a finding can have been
   // inherited from an upstream commit, and the caveat the report puts above

@@ -1,8 +1,10 @@
 // --- UTILS FOR PATCHES AND COMMITS ---
 
+import { dropCommitMessage, getFileHeaders, parseDiffLine } from './patch-headers.ts';
+
 export function getDiffFromPatch(patchText: string | null | undefined): string {
   if (!patchText) return '';
-  const idx = patchText.indexOf('diff --git ');
+  const idx = patchText.search(/^diff --git /m);
   return idx === -1 ? '' : patchText.slice(idx);
 }
 
@@ -33,12 +35,13 @@ export const MBOX_ENVELOPE_PATTERN = /^From ([0-9a-f]{40}) Mon Sep 17 00:00:00 2
 // a commit that comes later in the same pull request.
 export function splitPrPatchByCommit(
   prPatch: string | null | undefined,
-  commits: Array<{ sha: string; changed_files?: number | null }> | null | undefined
+  commits: Array<{ sha: string; changed_files?: number | null; commit?: { message?: string } }> | null | undefined
 ): Map<string, string> {
   const byCommit = new Map<string, string>();
   if (!prPatch || !commits || commits.length === 0) return byCommit;
 
   const expectedFiles = new Map(commits.map(c => [c.sha, Number.isInteger(c.changed_files) ? c.changed_files : null]));
+  const bySha = new Map(commits.map(c => [c.sha, c]));
   let pending = commits.map(c => c.sha);
   const starts: Array<{ sha: string; index: number }> = [];
   const envelope = new RegExp(MBOX_ENVELOPE_PATTERN.source, MBOX_ENVELOPE_PATTERN.flags);
@@ -52,7 +55,8 @@ export function splitPrPatchByCommit(
 
   for (let i = 0; i < starts.length; i++) {
     const end = i + 1 < starts.length ? starts[i + 1].index : prPatch.length;
-    const part = prPatch.slice(starts[i].index, end);
+    const part = dropCommitMessage(prPatch.slice(starts[i].index, end), bySha.get(starts[i].sha)!);
+    if (part === null) continue;
     // Anything without a diff is not something the checks can be run against.
     // Leaving it out sends the commit down its own fetch, which is what the
     // handler did before, rather than passing an empty diff off as inspected.
@@ -125,45 +129,33 @@ export function getCommitMessageFromPatch(patch: string | null | undefined): str
   return (subject + '\n' + bodyLines.join('\n')).trim();
 }
 
-// The paths a patch leaves behind: the destination of every chunk, renames
-// included. getChangedFilesFromPatch below also reports the `a/` side, which a
-// package removal audit needs but a caller that reads the file at the head
-// commit must not see: a renamed path is not there any more.
-export function getPresentFilesFromPatch(patch: string | null | undefined): string[] {
+function changedPaths(patch: string | null | undefined, keepOld: boolean): string[] {
   if (!patch) return [];
   const files = new Set<string>();
-  for (const line of patch.split('\n')) {
-    if (line.startsWith('+++ b/')) {
-      const p = line.slice(6).trim().replace(/\r$/, '');
-      if (p && p !== '/dev/null') files.add(p);
-    } else if (line.startsWith('rename to ')) {
-      const p = line.slice(10).trim().replace(/\r$/, '');
-      if (p) files.add(p);
+  const add = (path: string) => { if (path.trim()) files.add(path.trim()); };
+  for (const header of getFileHeaders(patch)) {
+    const lines = header.split('\n');
+    if (keepOld) {
+      const names = parseDiffLine(lines[0]);
+      if (names) [names.oldPath, names.newPath].forEach(add);
+    }
+    for (const line of lines) {
+      if (line.startsWith('+++ b/')) add(line.slice(6));
+      else if (line.startsWith('rename to ')) add(line.slice(10));
+      else if (keepOld && line.startsWith('--- a/')) add(line.slice(6));
     }
   }
   return Array.from(files);
 }
 
+// The paths a patch leaves behind: the destination of every chunk, renames
+// included. getChangedFilesFromPatch below also reports the `a/` side, which a
+// package removal audit needs but a caller that reads the file at the head
+// commit must not see: a renamed path is not there any more.
+export function getPresentFilesFromPatch(patch: string | null | undefined): string[] {
+  return changedPaths(patch, false);
+}
+
 export function getChangedFilesFromPatch(patch: string | null | undefined): string[] {
-  if (!patch) return [];
-  const files = new Set<string>();
-  const lines = patch.split('\n');
-  for (const line of lines) {
-    if (line.startsWith('+++ b/')) {
-      const p = line.slice(6).trim().replace(/\r$/, '');
-      if (p && p !== '/dev/null') files.add(p);
-    } else if (line.startsWith('--- a/')) {
-      const p = line.slice(6).trim().replace(/\r$/, '');
-      if (p && p !== '/dev/null') files.add(p);
-    } else if (line.startsWith('diff --git ')) {
-      const match = line.match(/^diff --git a\/(.*?) b\/(.*)$/);
-      if (match) {
-        const fileA = match[1].trim().replace(/\r$/, '');
-        const fileB = match[2].trim().replace(/\r$/, '');
-        if (fileA && fileA !== '/dev/null') files.add(fileA);
-        if (fileB && fileB !== '/dev/null') files.add(fileB);
-      }
-    }
-  }
-  return Array.from(files);
+  return changedPaths(patch, true);
 }

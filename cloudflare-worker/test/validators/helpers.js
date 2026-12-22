@@ -55,7 +55,7 @@ export const droppedPackage = () => ({ isNewPackage: false, isDroppedPackage: tr
 
 // A diff of one existing file: its header pair, then lines that already carry
 // their +, - or space prefix.
-export const fileDiff = (path, lines) => `--- a/${path}\n+++ b/${path}\n${lines.join('\n')}\n`;
+export const fileDiff = (path, lines) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${lines.join('\n')}\n`;
 
 // A diff exactly as the Makefile tests have always written it in a template
 // literal: a newline, the lines, then the closing backtick's indentation as a

@@ -1,5 +1,6 @@
 import { LABEL_GUIDELINES, LABEL_ADD_PACKAGE, LABEL_DROP_PACKAGE } from '../../config.js';
-import { parseYaml, getLabelsForChangedFiles, getAllChangedFiles } from '../../labeler.js';
+import { parseYaml, getLabelsForChangedFiles } from '../../labeler.js';
+import { getChangedFilesFromPatch } from '../../core/patch-utils.ts';
 import { ensureLabelExists, DECLINED_ATTEMPT } from '../../github.js';
 import { fetchLivePrState, type PullRequestContext } from './context.ts';
 import type { ResolvedPatchesResult } from './patches.ts';
@@ -95,12 +96,12 @@ export async function syncLabels(
   if (!branchMoved && config.enable_labeler_yml && labelerText) {
     let changedFiles: string[] = [];
     if (usePrWidePatch) {
-      changedFiles = getAllChangedFiles(prPatch);
+      changedFiles = getChangedFilesFromPatch(prPatch);
     } else {
       const filesSet = new Set<string>();
       for (const item of commitDetails) {
         if (item.commitPatch) {
-          const files = getAllChangedFiles(item.commitPatch);
+          const files = getChangedFilesFromPatch(item.commitPatch);
           for (const f of files) {
             filesSet.add(f);
           }

@@ -1,5 +1,6 @@
 import { SPDX_LICENSE_IDS, SPDX_EXCEPTION_IDS, SPDX_DEPRECATED } from './spdx-licenses.js';
 import { getChangedFilesFromPatch as parseChangedFiles, getPresentFilesFromPatch as parsePresentFiles, splitMboxPatch } from './core/patch-utils.ts';
+import { parseDiffLine } from './core/patch-headers.ts';
 import { isStableBaseBranch } from './core/policy.ts';
 export { splitMboxPatch };
 
@@ -3592,13 +3593,7 @@ export const parseDiffFileStates = rememberPerPatch(function parseDiffFileStates
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
-      currentFile = null;
-      oldFile = null;
-      const match = line.match(/^diff --git a\/(.*?) b\/(.*)$/);
-      if (match) {
-        oldFile = match[1].trim().replace(/\r$/, '');
-        currentFile = match[2].trim().replace(/\r$/, '');
-      }
+      ({ oldPath: oldFile, newPath: currentFile } = parseDiffLine(line) ?? { oldPath: null, newPath: null });
     } else if (currentFile || oldFile) {
       if (line.startsWith('--- /dev/null')) {
         addedFiles.add(currentFile || oldFile);
@@ -3885,8 +3880,7 @@ export const collectFileLineChanges = rememberPerPatch(function collectFileLineC
   let inHeader = false;
   for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      const match = line.match(/^diff --git a\/(.*?) b\/(.*)$/);
-      currentFile = match ? match[2].trim().replace(/\r$/, '') : null;
+      currentFile = parseDiffLine(line)?.newPath ?? null;
       inHeader = true;
       continue;
     }
@@ -3927,8 +3921,7 @@ export const collectBinaryFiles = rememberPerPatch(function collectBinaryFiles(p
   let deleted = false;
   for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      const match = line.match(/^diff --git a\/(.*?) b\/(.*)$/);
-      currentFile = match ? match[2].trim().replace(/\r$/, '') : null;
+      currentFile = parseDiffLine(line)?.newPath ?? null;
       deleted = false;
       continue;
     }

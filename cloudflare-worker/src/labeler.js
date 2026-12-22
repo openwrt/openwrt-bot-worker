@@ -11,26 +11,6 @@ export function normalizePath(p) {
   return clean;
 }
 
-export function getAllChangedFiles(patch) {
-  if (!patch) return [];
-  const files = new Set();
-  const lines = patch.split('\n');
-  for (const line of lines) {
-    if (line.startsWith('--- a/')) {
-      const file = line.slice(6).trim().replace(/\r$/, '');
-      if (file !== '/dev/null') {
-        files.add(file);
-      }
-    } else if (line.startsWith('+++ b/')) {
-      const file = line.slice(6).trim().replace(/\r$/, '');
-      if (file !== '/dev/null') {
-        files.add(file);
-      }
-    }
-  }
-  return Array.from(files);
-}
-
 export function globToRegex(glob) {
   const cleanGlob = normalizePath(glob);
   const segments = cleanGlob.split('/');
