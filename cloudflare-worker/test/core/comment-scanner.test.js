@@ -13,6 +13,37 @@ describe('comment-scanner', () => {
     globalThis.fetch = originalFetch;
   });
 
+  describe('override commands in quoted text', () => {
+    const scan = (body) => scanCommentList(
+      [{ id: 5, body, user: { login: 'maintainer' }, author_association: 'MEMBER' }], async () => true, null
+    );
+    // What GitHub's quote reply makes of a failed report, with the CRLF line
+    // ends its comment form sends.
+    const QUOTED_REPORT = [
+      '> ## Formality Check: Failed',
+      '> > ### PR Targeting Violation',
+      '> > (A maintainer can override this check by commenting `[allow branch]` on this PR)',
+      '> > (or `[allow cherry-pick]`)',
+      ''
+    ].join('\r\n');
+
+    test('quoting the report of the bot gives no override', async () => {
+      const result = await scan(`${QUOTED_REPORT}\r\nPlease fix this.`);
+      assert.strictEqual(result.hasBranchBypassComment, false);
+      assert.strictEqual(result.hasCherryPickBypassComment, false);
+    });
+
+    test('a command written below the quote counts, and only that one', async () => {
+      const result = await scan(`${QUOTED_REPORT}\r\n[allow branch]`);
+      assert.strictEqual(result.hasBranchBypassComment, true);
+      assert.strictEqual(result.hasCherryPickBypassComment, false);
+    });
+
+    test('a command pasted in backticks still counts', async () => {
+      assert.strictEqual((await scan('Fine by me, `[allow cherry-pick]`')).hasCherryPickBypassComment, true);
+    });
+  });
+
   describe('scanPrComments headroom checks', () => {
     // Nearly every thread fits on page 1, and the override commands this scan
     // looks for are on it. Skipping it to protect the reserve costs one

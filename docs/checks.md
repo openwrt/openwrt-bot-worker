@@ -55,7 +55,7 @@ When `.github/formalities.json` cannot be read or parsed, all three check runs r
 
 ## Overrides
 
-A maintainer allows a pull request from a protected branch with a comment containing `[allow branch]`, and a commit without the cherry-pick marker with `[allow cherry-pick]`. A maintainer who opens the pull request can put the same text in its description instead. Comments by maintainers also re-run the checks.
+A maintainer allows a pull request from a protected branch with a comment containing `[allow branch]`, and a commit without the cherry-pick marker with `[allow cherry-pick]`. A maintainer who opens the pull request can put the same text in its description instead. A command in quoted text or in a code block does not count. Comments by maintainers also re-run the checks.
 
 A maintainer is a user whose association with the repository is `OWNER`, `MEMBER` or `COLLABORATOR`, or who has write, maintain or admin access. When GitHub cannot be asked, the override is not used and the rule it would have waived reports *Partially checked* instead of failing.
 

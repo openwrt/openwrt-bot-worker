@@ -1,4 +1,4 @@
-import { ALLOW_BRANCH_PATTERN, ALLOW_CHERRY_PICK_PATTERN } from './policy.ts';
+import { findOverrides } from './policy.ts';
 import { isOwnAppComment } from '../issue-labeller.js';
 import { githubApiCall } from '../github.js';
 import type { GitHubUser, GitHubApiResponse } from '../types/github.ts';
@@ -53,9 +53,7 @@ export async function scanCommentList(
     if ((c.viewer_did_author === true || isOwnAppComment(c, appId)) && c.body?.startsWith('## Formality Check:')) {
       scan.existingCommentId = c.id;
     }
-    const body = c.body || '';
-    const hasCherryPickPattern = ALLOW_CHERRY_PICK_PATTERN.test(body);
-    const hasBranchPattern = ALLOW_BRANCH_PATTERN.test(body);
+    const { branch: hasBranchPattern, cherryPick: hasCherryPickPattern } = findOverrides(c.body);
 
     if (hasCherryPickPattern || hasBranchPattern) {
       const isMaintainer = await isMaintainerUser(c.user, c.author_association);
