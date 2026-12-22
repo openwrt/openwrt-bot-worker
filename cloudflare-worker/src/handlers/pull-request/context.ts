@@ -11,6 +11,7 @@ import {
   MAINTAINER_ASSOCIATIONS,
   ALLOW_BRANCH_PATTERN,
   ALLOW_CHERRY_PICK_PATTERN,
+  CHERRY_PICK_MARKER,
   isProtectedHeadBranch
 } from '../../core/policy.ts';
 import type { Env, SubrequestBudget } from '../../types/env.ts';
@@ -396,6 +397,13 @@ export async function loadPullRequestContext(
   const isAuthorMaintainer = (bodyRequestsBypass: boolean) => bodyRequestsBypass
     ? isMaintainerUser(prData.user, association)
     : Promise.resolve(MAINTAINER_ASSOCIATIONS.includes(association));
+
+  // Asked before the upstream patches of a long backport spend the budget. The
+  // resolver remembers the answer for the cherry-pick rule.
+  if (isBackportPr && bodyRequestsCherryPickBypass && config.check_cherry_pick && config.check_cherry_pick !== 'disabled' &&
+      commits.some((c: any) => !CHERRY_PICK_MARKER.test(c.commit?.message || ''))) {
+    void isAuthorMaintainer(true).catch(() => null);
+  }
 
   let bypassBranchCheck = false;
   let branchCheckError: string | null = null;
