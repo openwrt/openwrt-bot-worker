@@ -147,6 +147,15 @@ diff --git a/package/network/services/dropbear/patches/010-fix.patch b/package/n
       packageState: { isNewPackage: false, isDroppedPackage: false }
     });
 
+    // At the error level only the separator is a warning.
+    const errorCtx = mockCtx(async () => null);
+    errorCtx.config.check_patch_headers = 'error';
+    const withoutSeparator = addedWithoutHeaders.replace(/^@@ .*$/m, line => `${line}\n+From: Dev <dev@example.com>\n+Subject: [PATCH] fix\n+`);
+    const separator = await runValidations(errorCtx, patchesResult(withoutSeparator));
+    assert.deepStrictEqual(separator.allPatchesErrors, []);
+    assert.strictEqual(separator.patchesReportedFinding, true, separator.patchesOutputText);
+    assert.strictEqual((await runValidations(errorCtx, patchesResult(addedWithoutHeaders))).allPatchesErrors.length, 1);
+
     const found = await runValidations(mockCtx(async () => null), patchesResult(addedWithoutHeaders));
     assert.strictEqual(found.allPatchesErrors.length, 0, 'the check is set to warn, so nothing fails');
     assert.match(found.patchesOutputText, /⚠️ Warning: Embedded patch file .* is missing .*mbox separator line/);

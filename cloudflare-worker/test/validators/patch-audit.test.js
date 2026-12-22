@@ -141,13 +141,13 @@ diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patch
 
     // One commit takes the envelope out, a later one edits something else:
     // the series removed it, whichever chunk is looked at.
-    test('fails an older patch file one commit of the series took a header out of', async () => {
+    test('warns about an older patch file one commit of the series took the separator out of', async () => {
       const dropEnvelope = `diff --git a/${P} b/${P}\n--- a/${P}\n+++ b/${P}\n@@ -1,3 +1,2 @@\n-From 0123456789012345678901234567890123456789 Mon Sep 17 00:00:00 2001\n From: A <a@b.c>\n Subject: [PATCH] fix\n\n`;
       const res = await validateEmbeddedPatches(pullRequest(dropEnvelope, modify(P)), { check_patch_headers: true },
         async () => 'From: A <a@b.c>\nSubject: [PATCH] fix\n');
-      assert.deepStrictEqual(res.warnings, []);
-      assert.strictEqual(res.errors.length, 1, JSON.stringify(res.errors));
-      assert.match(res.errors[0], /loses the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line in this change/);
+      assertNoErrors(res);
+      assert.strictEqual(res.warnings.length, 1, JSON.stringify(res.warnings));
+      assert.match(res.warnings[0], /loses the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line in this change/);
     });
 
     // An added blank line at the end of a new patch file is followed by the
@@ -166,7 +166,7 @@ diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patch
     assertErrorIncludes(res, 'Add the missing lines above the diff');
   });
 
-  test('names only the mbox separator when everything else is present (issue #76)', async () => {
+  test('warns about only the mbox separator when everything else is present (issue #76)', async () => {
     const patch = `
 diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patches/001-fix.patch
 new file mode 100644
@@ -178,11 +178,12 @@ new file mode 100644
 +Details of the fix
     `;
     const res = await validateEmbeddedPatches(patch, CONFIG);
-    assert.strictEqual(res.errors.length, 1, `Errors: ${res.errors.join(', ')}`);
-    assert.ok(res.errors[0].includes('mbox separator line'), `Errors: ${res.errors.join(', ')}`);
-    assert.ok(!res.errors[0].includes("the 'From:' author line"), `Errors: ${res.errors.join(', ')}`);
-    assert.ok(!res.errors[0].includes("a 'Subject:' line"), `Errors: ${res.errors.join(', ')}`);
-    assert.ok(res.errors[0].includes('git format-patch'), `Errors: ${res.errors.join(', ')}`);
+    assertNoErrors(res);
+    assert.strictEqual(res.warnings.length, 1, `Warnings: ${res.warnings.join(', ')}`);
+    assert.ok(res.warnings[0].includes('mbox separator line'), `Warnings: ${res.warnings.join(', ')}`);
+    assert.ok(!res.warnings[0].includes("the 'From:' author line"), `Warnings: ${res.warnings.join(', ')}`);
+    assert.ok(!res.warnings[0].includes("a 'Subject:' line"), `Warnings: ${res.warnings.join(', ')}`);
+    assert.ok(res.warnings[0].includes('git format-patch'), `Warnings: ${res.warnings.join(', ')}`);
   });
 
   // The three shapes that occur in the OpenWrt trees: the full format-patch
@@ -233,7 +234,7 @@ diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patch
       assert.match(res.warnings[0], /predates this pull request/);
     });
 
-    test('fails when this change itself removes a header from an existing patch', async () => {
+    test('says so when this change itself removes the separator from an existing patch', async () => {
       // The file is read after the change, so the missing envelope could be
       // old news - but the diff shows this pull request deleting it.
       const chunk = `diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patches/001-fix.patch
@@ -246,9 +247,9 @@ diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patch
 
 `;
       const res = await validateEmbeddedPatches(chunk, CONFIG, async () => noEnvelope);
-      assert.strictEqual(res.warnings.length, 0, `Unexpected warnings: ${res.warnings.join(', ')}`);
-      assert.strictEqual(res.errors.length, 1, `Errors: ${res.errors.join(', ')}`);
-      assert.match(res.errors[0], /loses the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line/);
+      assertNoErrors(res);
+      assert.strictEqual(res.warnings.length, 1, `Warnings: ${res.warnings.join(', ')}`);
+      assert.match(res.warnings[0], /loses the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line/);
     });
 
     // An added line that still looks like the header is no repair when the
@@ -258,16 +259,15 @@ diff --git a/package/utils/bash/patches/001-fix.patch b/package/utils/bash/patch
 --- a/package/utils/bash/patches/001-fix.patch
 +++ b/package/utils/bash/patches/001-fix.patch
 @@ -1,4 +1,4 @@
--From 939fb2bc7c770984925de3ad2d94829377488df2 Mon Sep 17 00:00:00 2001
-+ From 939fb2bc7c770984925de3ad2d94829377488df2 Mon Sep 17 00:00:00 2001
- From: John Doe <john@doe.com>
+-From: John Doe <john@doe.com>
++ From: John Doe <john@doe.com>
  Subject: [PATCH] Fix
 `;
       const res = await validateEmbeddedPatches(chunk, CONFIG,
-        async () => ' From 939fb2bc7c770984925de3ad2d94829377488df2 Mon Sep 17 00:00:00 2001\n' + noEnvelope);
+        async () => ' From: John Doe <john@doe.com>\nSubject: [PATCH] Fix\n');
       assert.deepStrictEqual(res.warnings, []);
       assert.strictEqual(res.errors.length, 1, JSON.stringify(res.errors));
-      assert.match(res.errors[0], /loses the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line/);
+      assert.match(res.errors[0], /loses the 'From:' author line/);
     });
 
     test('warns instead of failing when an existing patch only lacks the envelope', async () => {
