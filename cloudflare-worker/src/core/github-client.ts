@@ -44,11 +44,13 @@ export function createGitHubClient(token: string, budget: SubrequestBudget): Git
     method = 'GET',
     payload: any = null,
     accept = 'application/vnd.github+json',
-    options: any = {}
+    { leave = 0, ...options }: any = {}
   ): Promise<GitHubApiResponse<T>> => {
     return githubApiCall(url, token, method, payload, accept, {
       ...options,
-      onAttempt: countOptionalAttempt
+      // `leave` keeps that many attempts, retries included, for a later call.
+      onAttempt: (attempt: number) =>
+        budget.limit - budget.reserve - budget.used > leave && countOptionalAttempt(attempt)
     });
   };
 

@@ -1842,7 +1842,7 @@ describe('an input the run could not read', () => {
       const ctx = ctxFor({ isBackportPr: true, baseBranch: 'openwrt-24.10' });
       const outcome = await runValidations(ctx, elsewhere);
 
-      assert.match(outcome.formalityOutputText, /ℹ️ Commit ccccccc from the cherry-pick line is not in openwrt\/openwrt, so this backport was checked in full/);
+      assert.match(outcome.formalityOutputText, /ℹ️ Commit ccccccc from the cherry-pick line is not on the default branch or a recent release branch of openwrt\/openwrt, so this backport was checked in full/);
       assert.doesNotMatch(outcome.formalityOutputText, /deviates from upstream/);
       assert.deepStrictEqual(outcome.allPrWarnings, []);
       assert.strictEqual(outcome.formalityChecksIncomplete, false);

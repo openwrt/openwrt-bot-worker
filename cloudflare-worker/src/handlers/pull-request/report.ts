@@ -135,10 +135,10 @@ export function aggregateReport(
     }
   }
 
-  // A cherry-picked commit this repository does not have was not compared, so
+  // A cherry-picked commit no trusted branch has was not compared, so
   // inherited findings stay in. The commit itself was checked in full.
   if (upstreamNotInRepo > 0 && (allMakefileErrors.length > 0 || makefileReportedFinding || allPatchesErrors.length > 0 || patchesReportedFinding)) {
-    const notInRepoWarning = `${upstreamNotInRepo} cherry-picked commit(s) are not in this repository, so issues this backport inherited from them were not filtered out of the findings below.`;
+    const notInRepoWarning = `${upstreamNotInRepo} cherry-picked commit(s) are not on the default branch or a recent release branch of this repository, so issues this backport inherited from them were not filtered out of the findings below.`;
     allPrWarnings.push(`**Validation Coverage**:\n- ⚠️ ${notInRepoWarning}`);
     if (allMakefileErrors.length > 0 || makefileReportedFinding) makefileNotes.push(notInRepoWarning);
     if (allPatchesErrors.length > 0 || patchesReportedFinding) patchesNotes.push(notInRepoWarning);

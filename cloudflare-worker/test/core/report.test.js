@@ -177,7 +177,7 @@ describe('aggregateReport lifecycle phase', () => {
       createMockOutcome({ makefileErrors: ['- Makefile problem'] }));
 
     assert.strictEqual(report.formalityConclusion, 'success');
-    assert.ok(report.allPrWarnings.some(w => w.includes('not in this repository')), report.allPrWarnings.join('\n'));
+    assert.ok(report.allPrWarnings.some(w => w.includes('recent release branch of this repository')), report.allPrWarnings.join('\n'));
   });
 
   test('marks formality neutral when an override could not be looked up', () => {

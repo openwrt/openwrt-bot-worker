@@ -1,8 +1,18 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { resolvePatchesAndCommits } from '../../src/handlers/pull-request/patches.ts';
+import { createGitHubClient } from '../../src/core/github-client.ts';
+import { DECLINED_ATTEMPT } from '../../src/github.js';
+import { graphqlOriginHandler } from '../github-mocks.js';
 
 describe('resolvePatchesAndCommits lifecycle phase', () => {
+  // The branch lookup as the client hands it over: parsed, with its status.
+  const originAnswer = (url, payload, branchesOf) => {
+    if (!url.endsWith('/graphql')) return null;
+    const res = graphqlOriginHandler(url, { body: JSON.stringify(payload) }, branchesOf);
+    return res.json().then(data => ({ code: 200, raw: '', data }));
+  };
+
   const createMockContext = ({
     commitsCount = 20,
     availableBudget = 35,
@@ -211,6 +221,150 @@ describe('resolvePatchesAndCommits lifecycle phase', () => {
     assert.ok(result.commitDetails[0].upstreamFetchError.includes('HTTP 422'));
   });
 
+  describe('which branch has the commit a backport names', () => {
+    const FULL = '0987654321098765432109876543210987654321';
+    const DIFF = 'diff --git a/foo b/foo\n';
+
+    const resolveBackport = async ({ marker = FULL, count = 1, answer = (url, payload) => originAnswer(url, payload), used = null } = {}) => {
+      const ctx = createMockContext({ commitsCount: 1 });
+      if (used !== null) ctx.client.budget.used = used;
+      ctx.isBackportPr = true;
+      ctx.commits = Array.from({ length: count }, (_, i) => ({
+        sha: String(i).padStart(40, 'a'),
+        commit: { message: `foo: backport fix\n\n(cherry picked from commit ${marker})` }
+      }));
+      const queries = [];
+      const fetched = [];
+      ctx.client.trackedApiCall = async () => ({ code: 200, raw: DIFF });
+      ctx.client.optionalApiCall = async (url, _method, payload) => {
+        if (url.endsWith('/graphql')) {
+          queries.push(payload);
+          return answer(url, payload, queries.length);
+        }
+        fetched.push(url);
+        return { code: 200, raw: url.includes(`/commits/${marker}`) ? `From ${FULL} Mon Sep 17 00:00:00 2001\n\n${DIFF}` : DIFF };
+      };
+      const result = await resolvePatchesAndCommits(ctx);
+      return { result, detail: result.commitDetails[0], queries, fetched };
+    };
+
+    test('a commit of the default branch is settled in one query', async () => {
+      const { detail, queries } = await resolveBackport();
+      assert.strictEqual(detail.isVerbatim, true);
+      assert.strictEqual(queries.length, 1);
+    });
+
+    test('a short sha is asked about in full', async () => {
+      const { detail, queries } = await resolveBackport({ marker: FULL.slice(0, 7) });
+      assert.strictEqual(queries[0].variables.s0, FULL);
+      assert.strictEqual(detail.isVerbatim, true);
+    });
+
+    test('commits that name the same original ask about it once', async () => {
+      const { result, queries } = await resolveBackport({ count: 3 });
+      assert.deepStrictEqual(Object.keys(queries[0].variables), ['owner', 'name', 's0']);
+      assert.ok(result.commitDetails.every(item => item.isVerbatim));
+    });
+
+    test('a commit on no trusted branch gives nothing to compare with', async () => {
+      const { result, detail } = await resolveBackport({ answer: (url, payload) => originAnswer(url, payload, () => []) });
+      assert.strictEqual(detail.isVerbatim, false);
+      assert.strictEqual(detail.upstreamPatch, null);
+      assert.strictEqual(detail.upstreamSha, null);
+      assert.strictEqual(detail.upstreamNotInRepo, FULL);
+      assert.strictEqual(result.upstreamNotInRepo, 1);
+      assert.strictEqual(result.upstreamFetchFailures, 0);
+    });
+
+    test('a branch that only looks like a release is not trusted', async () => {
+      const { detail } = await resolveBackport({
+        answer: async (url, payload) => ({
+          code: 200,
+          data: await graphqlOriginHandler(url, { body: JSON.stringify(payload) }, () => ['openwrt-25.12-wip'], ['openwrt-25.12-wip', 'openwrt-24.10']).json()
+        })
+      });
+      assert.strictEqual(detail.upstreamNotInRepo, FULL);
+    });
+
+    for (const [name, failing] of [['default', 1], ['release', 2]]) {
+      test(`a failed ${name} branch query leaves the comparison open`, async () => {
+        const { result, detail } = await resolveBackport({
+          answer: (url, payload, nth) => (nth === failing ? { code: 502, raw: '' } : originAnswer(url, payload, () => []))
+        });
+        assert.strictEqual(detail.isVerbatim, false);
+        assert.strictEqual(detail.upstreamPatch, null);
+        assert.strictEqual(result.upstreamFetchFailures, 1);
+        assert.strictEqual(result.upstreamNotInRepo, 0, 'no answer is not an answer of "no branch has it"');
+        assert.match(detail.upstreamFetchError, /Could not confirm that upstream commit 0987654 is on a branch/);
+      });
+    }
+
+    for (const [name, release, origin] of [
+      ['leaves the comparison open', 'openwrt-25.12', null],
+      ['does not hide the one that has the commit', 'openwrt-24.10', FULL]
+    ]) {
+      test(`a release branch GitHub left empty ${name}`, async () => {
+        const { result, detail } = await resolveBackport({
+          answer: async (url, payload) => {
+            const res = await originAnswer(url, payload, () => [release]);
+            const refs = res.data.data.repository.refs;
+            if (refs) refs.nodes = refs.nodes.map(node => (node.name === 'openwrt-25.12' ? null : node));
+            return res;
+          }
+        });
+        assert.strictEqual(detail.upstreamSha, origin);
+        assert.strictEqual(result.upstreamNotInRepo, 0);
+        assert.strictEqual(result.upstreamFetchFailures, origin ? 0 : 1);
+      });
+    }
+
+    test('a query the budget declined counts as a skipped comparison', async () => {
+      const { result, detail } = await resolveBackport({ answer: () => DECLINED_ATTEMPT });
+      assert.strictEqual(detail.isVerbatim, false);
+      assert.strictEqual(result.upstreamComparisonSkips, 1);
+      assert.strictEqual(result.upstreamFetchFailures, 0);
+    });
+
+    // Every comparison of a long backport hangs on the one query, so the
+    // fetches before it have to leave it an attempt, retries included.
+    for (const failing of [false, true]) {
+      test(`a backport of 40 commits still asks${failing ? ' when every other fetch needs a retry' : ''}`, async () => {
+        const budget = { limit: 45, reserve: 15, used: 3 };
+        const ctx = createMockContext({ commitsCount: 1, prPatchResponse: { code: 200, raw: DIFF } });
+        ctx.isBackportPr = true;
+        ctx.commits = Array.from({ length: 40 }, (_, i) => ({
+          sha: String(i).padStart(40, 'a'),
+          commit: { message: `foo: change ${i}\n\n(cherry picked from commit ${String(i).padStart(40, 'b')})` }
+        }));
+        ctx.client = createGitHubClient('token', budget);
+        const originalFetch = globalThis.fetch;
+        let asked = 0;
+        const tried = new Set();
+        globalThis.fetch = async (url, options) => {
+          if (url.endsWith('/graphql')) {
+            asked++;
+            return graphqlOriginHandler(url, options);
+          }
+          const retried = tried.has(url);
+          tried.add(url);
+          return failing && !retried && tried.size % 2 === 0 ? new Response('', { status: 502 }) : new Response(DIFF);
+        };
+
+        const result = await resolvePatchesAndCommits(ctx).finally(() => { globalThis.fetch = originalFetch; });
+        const compared = result.commitDetails.filter(item => item.upstreamPatch).length;
+        assert.strictEqual(asked, 1);
+        assert.ok(compared > 0);
+        assert.strictEqual(compared + result.upstreamComparisonSkips + result.upstreamFetchFailures, 40);
+      });
+    }
+
+    test('no original is fetched when no attempt is left to ask about it', async () => {
+      const { result, queries, fetched } = await resolveBackport({ used: 33 });
+      assert.deepStrictEqual([queries.length, fetched.length], [0, 0]);
+      assert.strictEqual(result.upstreamComparisonSkips, 1);
+    });
+  });
+
   // In PR-wide mode no commit has a patch of its own, but the upstream diff is
   // what the release-bump filter needs to tell a downstream omission from one
   // the backport inherited.
@@ -228,7 +382,7 @@ describe('resolvePatchesAndCommits lifecycle phase', () => {
       commit: { message: `foo: change ${i}\n\n(cherry picked from commit ${String(i).padStart(40, 'b')})` }
     }));
     // The upstream shas are the b-padded ones, the commits' own the a-padded.
-    ctx.client.optionalApiCall = async (url) => (/\/commits\/b/.test(url)
+    ctx.client.optionalApiCall = async (url, _method, payload) => originAnswer(url, payload) || (/\/commits\/b/.test(url)
       ? { code: 200, raw: upstreamDiff }
       : { code: 404, raw: 'Not Found' });
 

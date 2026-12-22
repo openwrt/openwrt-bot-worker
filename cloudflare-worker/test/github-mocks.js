@@ -18,6 +18,28 @@ export async function calculateHmac(secret, payload) {
   return `sha256=${hashHex}`;
 }
 
+// Answers the query that asks which branches contain the commits a backport
+// names. `branchesOf(sha)` lists them, with `main` standing for the default
+// branch, or returns null for a commit GitHub gave no answer for.
+export function graphqlOriginHandler(url, options, branchesOf = () => ['main'], releases = ['openwrt-25.12', 'openwrt-24.10']) {
+  if (!url.includes('/graphql') || !options?.body) return null;
+  const { query, variables } = JSON.parse(options.body);
+  if (!query?.includes('compare(headRef:')) return null;
+  const branch = (name) => {
+    const node = { name };
+    for (const [key, sha] of Object.entries(variables)) {
+      if (!/^s\d+$/.test(key)) continue;
+      const branches = branchesOf(sha);
+      node[`c${key.slice(1)}`] = branches && { aheadBy: branches.includes(name) ? 0 : 8 };
+    }
+    return node;
+  };
+  const repository = query.includes('defaultBranchRef')
+    ? { defaultBranchRef: branch('main') }
+    : { refs: { nodes: releases.map(branch) } };
+  return new Response(JSON.stringify({ data: { repository } }), { status: 200 });
+}
+
 // --- GRAPHQL MOCKING HELPERS ---
 // The file-content batching loader (fetchFileContentCached in src/index.js)
 // sends one POST per batch to /graphql with aliased repository()/object()
