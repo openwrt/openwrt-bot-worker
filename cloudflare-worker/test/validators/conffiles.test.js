@@ -1113,7 +1113,14 @@ describe('validateMakefileContext install destinations', () => {
     ['-t /usr/share and the sources on the next line', ['\t$(INSTALL_CONF) -t $(1)/usr/share/foo \\', '\t\t./files/foo.conf'], 'nothing'],
     ['a template source named after $(1)', ['\t$$(INSTALL_CONF) ./files/$(1).conf $$(1)/etc/foo/'], 'undetermined'],
     ['a destination that is not absolute', ['\t$(INSTALL_CONF) ./files/foo.conf $(1)$(FOO_DIR)/foo.conf'], 'undetermined'],
-    ['the destination on the next line', ['\t$(INSTALL_CONF) $(1)/usr/share/foo/defaults.conf \\', '\t\t$(1)/etc/foo.conf'], 'undetermined'],
+    ['the destination on the next line', ['\t$(INSTALL_CONF) $(1)/usr/share/foo/defaults.conf \\', '\t\t$(1)/etc/foo.conf'], 'a finding'],
+    ['a command under $(if)', ['\t$(if $(CONFIG_FOO),$(INSTALL_CONF) ./files/foo.config $(1)/etc/config/foo,)'], 'a finding'],
+    ['one of two commands under $(if)', ['\t$(if $(CONFIG_FOO),$(INSTALL_CONF) ./a $(1)/etc/config/foo,$(INSTALL_CONF) ./b $(1)/etc/config/foo)'], 'undetermined'],
+    ['directories over several lines', ['\t$(INSTALL_DIR) \\', '\t\t$(1)/usr/sbin \\', '\t\t$(1)/etc/config'], 'nothing'],
+    ['a removed file', ['\trm -f $(1)/etc/config/foo'], 'nothing'],
+    ['a comment', ['\t# INSTALL_CONF ships it 0600'], 'nothing'],
+    ['a glob into a created directory outside /etc', ['\t$(INSTALL_DIR) $(1)/usr/share/foo', '\t$(INSTALL_CONF) ./files/*.conf $(1)/usr/share/foo'], 'nothing'],
+    ['a glob into a created directory', ['\t$(INSTALL_DIR) $(1)/etc/foo', '\t$(INSTALL_CONF) ./files/*.conf $(1)/etc/foo'], 'undetermined'],
     ['two commands', ['\t$(INSTALL_DIR) $(1)/etc/config && $(INSTALL_CONF) ./files/foo.config $(1)/etc/config/foo'], 'undetermined'],
     ['a test before the command', ['\t[ -f $(1)/etc/foo.conf ] || $(INSTALL_CONF) ./files/foo.conf $(1)/etc/foo.conf'], 'undetermined'],
     ['a foreach', ['\t$(foreach f,a.conf b.conf,$(INSTALL_CONF) ./files/$(f) $(1)/etc/foo/;)'], 'undetermined']
@@ -1269,5 +1276,74 @@ describe('validateConffilesCoverage', () => {
       ['/etc/config/foo/bar', '/etc/config/foo'],
       ['/etc/other', '/etc/config/foo'],
     ]) assert.ok(!judge(entry, path), `'${entry}' should not cover '${path}'`);
+  });
+});
+
+// The hunk shows neither the command a line belongs to nor the directories the
+// recipe creates, the whole Makefile does.
+describe('validateMakefileContext install lines read against the whole Makefile', () => {
+  const head = (conffiles, install) => [
+    'define Package/foo/conffiles', ...conffiles, 'endef', '',
+    'define Package/foo/install', ...install, 'endef', ''
+  ].join('\n');
+  const run = (hunk, makefile) => validateMakefileContext(makeCommit('foo: install more files'), diff(
+    gitModified(FOO), '@@ -40,3 +40,4 @@ define Package/foo/install', ...hunk
+  ), CONFIG, existingPackage(), 'openwrt/packages', async () => makefile);
+
+  const INTO_DIRECTORY = '\t$(INSTALL_CONF) ./files/foo.list $(1)/etc/foo';
+  const recipe = ['\t$(INSTALL_DIR) $(1)/etc/foo', '\t$(INSTALL_BIN) ./files/foo $(1)/usr/bin', INTO_DIRECTORY];
+
+  test('names the file installed into a directory the recipe creates', async () => {
+    const listed = await run([`+${INTO_DIRECTORY}`], head(['/etc/foo/foo.list'], recipe));
+    assertNoErrorIncludes(listed, 'conffiles');
+    assert.strictEqual(listed.incomplete, false);
+
+    const missing = await run([`+${INTO_DIRECTORY}`], head(['/etc/foo/other'], recipe));
+    assertErrorIncludes(missing, "Makefile installs '/etc/foo/foo.list'");
+  });
+
+  test('accepts a glob into a directory the list names, and only then', async () => {
+    const glob = '\t$(INSTALL_CONF) ./files/*.conf $(1)/etc/foo';
+    const install = ['\t$(INSTALL_DIR) $(1)/etc/foo', glob];
+    for (const [entry, incomplete] of [['/etc/foo', false], ['/etc/foo/', false], ['/etc/foo/a.conf', true]]) {
+      const res = await run([`+${glob}`], head([entry], install));
+      assertNoErrorIncludes(res, 'conffiles');
+      assert.strictEqual(res.incomplete, incomplete, entry);
+    }
+  });
+
+  test('reads a command under $(if)', async () => {
+    const line = '\t$(if $(CONFIG_FOO),$(INSTALL_CONF) ./files/foo.config $(1)/etc/config/foo,)';
+    const listed = await run([`+${line}`], head(['/etc/config/foo'], [line]));
+    assertNoErrorIncludes(listed, 'conffiles');
+    assert.strictEqual(listed.incomplete, false);
+    assertErrorIncludes(await run([`+${line}`], head(['/etc/config/bar'], [line])), "Makefile installs '/etc/config/foo',");
+  });
+
+  test('still reports a missing file next to a line it cannot read', async () => {
+    const glob = '\t$(INSTALL_CONF) ./files/*.conf $(1)/etc/foo';
+    const res = await run([`+${INTO_DIRECTORY}`, `+${glob}`], head(['/etc/foo/other'], [...recipe, glob]));
+    assertErrorIncludes(res, "Makefile installs '/etc/foo/foo.list'");
+    assert.strictEqual(res.incomplete, true);
+  });
+
+  test('takes the end of a multi-line INSTALL_DIR for directories', async () => {
+    const makefile = head(['/etc/config/foo'], ['\t$(INSTALL_DIR) \\', '\t\t$(1)/usr/sbin \\', '\t\t$(1)/etc/init.d \\',
+      '\t\t$(1)/etc/hotplug.d \\', '\t\t$(1)/etc/config \\', '\t\t$(1)/etc/foo']);
+    for (const hunk of [
+      ['+\t\t$(1)/etc/config'],
+      [' \t\t$(1)/etc/hotplug.d \\', ' \t\t$(1)/etc/config \\', '+\t\t$(1)/etc/foo']
+    ]) {
+      const res = await run(hunk, makefile);
+      assertNoErrorIncludes(res, 'conffiles');
+      assert.strictEqual(res.incomplete, false);
+    }
+  });
+
+  test('matches a recipe whose commands run over several lines with its package', async () => {
+    const lines = ['\t$(INSTALL_CONF) \\', '\t\t./files/foo.config \\', '\t\t$(1)/etc/config/foo'];
+    const res = await run(lines.map(line => `+${line}`), head(['/etc/config/foo'], lines));
+    assertNoErrorIncludes(res, 'conffiles');
+    assertSomeIncludes(res.successes, 'conffiles macro properly registers INSTALL_CONF');
   });
 });
