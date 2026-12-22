@@ -830,8 +830,22 @@ diff --git a/package/plain-pkg/Makefile b/package/plain-pkg/Makefile
     assertErrorIncludes(res, 'PKG_LICENSE_FILES');
   });
 
-  test('detects CRLF line endings', () => {
-    assertErrorIncludes(validate('bash: test', diff(modified(BASH), '+PKG_VERSION:=5.3\r')), 'CRLF');
+  test('detects CRLF line endings and names the file', () => {
+    assertErrorIncludes(validate('bash: test', diff(gitModified(BASH), '+PKG_VERSION:=5.3\r')), `File '${BASH}' has Windows style line endings (CRLF)`);
+  });
+
+  test('accepts CRLF inside a patch, which a file with CRLF needs', () => {
+    const res = validate('bash: test', diff(
+      gitAdded('package/utils/bash/patches/001-crlf.patch'), '+--- a/x.c', '++++ b/x.c', '+@@ -1 +1 @@', '+-int a;\r', '++int b;\r'
+    ), { config: focused({ check_crlf: true }) });
+    assertNoErrors(res);
+  });
+
+  test("accepts a space after := in target/linux, where device variables have one", () => {
+    const res = validate('ath79: add device', diff(
+      gitModified('target/linux/ath79/image/Makefile'), '+  DEVICE_VENDOR := Foo', '+  DEVICE_PACKAGES := kmod-foo'
+    ), { config: focused({ check_space_after_assignment: true }) });
+    assertNoErrors(res);
   });
 
   test('does not enforce openwrt metadata on subsequent commits even if state.isNewPackage is true', () => {
