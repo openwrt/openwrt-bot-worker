@@ -4368,17 +4368,31 @@ function makefileVarResolver(content) {
   };
 }
 
+const C_LIKE_FILE = /\.(?:[ch]|cc|cpp|cxx|hpp|hh|m?js|ts|uc|css|go|rs|java|dtsi?|dtso)$/;
+const DASH_COMMENT_FILE = /\.(?:lua|sql)$/;
+
+// Whether a changed line is only a comment, in the syntax of its own file.
+// `--disable-ssl` in a Makefile, `#define` in C and `*)` in a shell script are
+// code. So are a shebang and `# CONFIG_FOO is not set`, although they look
+// like comments.
+function isCommentLine(filePath, line) {
+  const text = line.trim();
+  if (C_LIKE_FILE.test(filePath)) {
+    if (text.startsWith('//')) return true;
+    const end = text.indexOf('*/');
+    if (end !== -1 && end !== text.length - 2) return false;
+    return text.startsWith('/*') || /^\*(?:\s|\/|$)/.test(text) || (end !== -1 && !text.includes('/*'));
+  }
+  if (DASH_COMMENT_FILE.test(filePath)) return text.startsWith('--');
+  return /^#(?!!| CONFIG_\w+ is not set)/.test(text);
+}
+
+// A README next to the Makefile or straight in files/ is for readers of the
+// feed. One any deeper can be part of what the package installs.
+const FEED_README = /^(?!.*\/(?:files\/.+|src|root)\/).*\/README(?:\.(?:md|txt|rst))?$/;
+
 function isFileChangeMinor(filePath, added, deleted) {
-  // Helper to check if a line is a comment
-  const isComment = (l) => {
-    const trimmed = l.trim();
-    return trimmed.startsWith('#') || 
-           trimmed.startsWith('//') || 
-           trimmed.startsWith('/*') || 
-           trimmed.startsWith('*') || 
-           trimmed.startsWith('--') || 
-           trimmed.endsWith('*/');
-  };
+  if (FEED_README.test(filePath)) return true;
 
   // Helper to check if a line is a minor Makefile variable definition
   const isMinorVar = (l) => {
@@ -4391,14 +4405,14 @@ function isFileChangeMinor(filePath, added, deleted) {
   // Filter out comments, minor vars, and pure whitespace
   const remainingAdded = added.filter(l => {
     if (l.trim() === '') return false;
-    if (isComment(l)) return false;
+    if (isCommentLine(filePath, l)) return false;
     if (isMakefile && isMinorVar(l)) return false;
     return true;
   });
 
   const remainingDeleted = deleted.filter(l => {
     if (l.trim() === '') return false;
-    if (isComment(l)) return false;
+    if (isCommentLine(filePath, l)) return false;
     if (isMakefile && isMinorVar(l)) return false;
     return true;
   });
@@ -4483,7 +4497,7 @@ function isNewSubPackageMakefileAddition(added, deleted, headMakefileContent) {
 export const MISSING_BUMP_ERROR = /^Package `([^`]+)` content changed without a PKG_RELEASE or version bump/;
 export const MISSING_BUMP_SUMMARY = 'Content changed in these packages, but without a `PKG_RELEASE` or version bump:';
 export const MISSING_BUMP_ACTION = 'Increment `PKG_RELEASE` by 1 (or bump `PKG_VERSION`/`PKG_SOURCE_DATE` and reset `PKG_RELEASE` to 1) so users receive the update.';
-const MINOR_CHANGE_ADVICE = '**Do not increment release for minor changes.** Cosmetic edits (e.g., typos in comments, copyright updates, formatting/whitespace), changing the package maintainer (`PKG_MAINTAINER`), or updating source download info (`PKG_SOURCE_URL` / `PKG_HASH`) do not require incrementing `PKG_RELEASE`.';
+const MINOR_CHANGE_ADVICE = '**Do not increment release for minor changes.** Cosmetic edits (e.g., typos in comments, copyright updates, formatting/whitespace), updating the README, changing the package maintainer (`PKG_MAINTAINER`), or updating source download info (`PKG_SOURCE_URL` / `PKG_HASH`) do not require incrementing `PKG_RELEASE`.';
 
 // Splits the audit's errors into the packages that are missing a bump — one
 // finding stated once, however many packages it names — and everything else.
