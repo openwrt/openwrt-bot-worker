@@ -1792,16 +1792,93 @@ export function extractInstallLinePackages(makefileText) {
   return map;
 }
 
+// `$(if <condition>,<command>)` runs the one command, so that is what gets
+// read. With an else branch the line is left as it is, and ends unresolved.
+function unwrapConditionalCommand(command) {
+  let text = command.trim();
+  // No recipe nests deeper, and every level reads the text again.
+  for (let level = 0; level < 4 && /^\$\(if\s/.test(text) && text.endsWith(')'); level++) {
+    const commas = [];
+    let depth = 0;
+    let end = -1;
+    for (let i = 1; i < text.length && end < 0; i++) {
+      if (text[i] === '(') depth++;
+      else if (text[i] === ')' && --depth === 0) end = i;
+      else if (text[i] === ',' && depth === 1) commas.push(i);
+    }
+    if (end !== text.length - 1 || commas.length === 0) return text;
+    if (commas.length > 1 && text.slice(commas[1] + 1, end).trim()) return text;
+    text = text.slice(commas[0] + 1, commas[1] ?? end).trim();
+  }
+  return text;
+}
+
+const CREATES_DIRECTORY = /\$[({]INSTALL_DIR[)}]|\bmkdir\b|\binstall\s+-d\b/;
+const NOT_INSTALLING = /^[@+-]*(?:#|(?:rm|rmdir|mkdir|chmod|chown|\$[({]RM[)}]|install\s+-d)\s)/;
+
+// Only genuine configuration asks for a conffiles entry: INSTALL_CONF is the
+// macro for installing it and /etc/config/ is the UCI home. A bare `$(1)/etc`
+// also holds capability files, profile.d snippets and other payload that is
+// not user configuration at all.
+function installsConfiguration(command) {
+  if (NOT_INSTALLING.test(command)) return false;
+  // The end of a multi-line `$(INSTALL_DIR) \` that starts above the hunk.
+  const words = command.split(/\s+/).filter(word => word && word !== '\\');
+  if (words.length > 1 && words.every(word => /^\$\$?[({]1[)}]\//.test(word))) return false;
+  return command.includes('INSTALL_CONF') ||
+    (command.includes('$(1)/etc/config') && !command.includes('INSTALL_DIR'));
+}
+
+// The directories the recipes of a Makefile or its diff create under the
+// destination root. `$(INSTALL_CONF) foo.conf $(1)/etc/foo` installs
+// /etc/foo/foo.conf when /etc/foo is one of them.
+function extractCreatedDirectories(makefileText, resolveVar) {
+  const directories = new Set();
+  if (!makefileText || !CREATES_DIRECTORY.test(makefileText)) return directories;
+  const text = makefileText.split('\n').filter(line => !line.startsWith('-'))
+    .map(line => line.replace(/^[ +]/, '')).join('\n').replace(/\\\r?\n/g, ' ');
+  for (const line of text.split('\n')) {
+    if (!CREATES_DIRECTORY.test(line)) continue;
+    for (const command of line.split(/[;&|]+/)) {
+      if (!CREATES_DIRECTORY.test(command)) continue;
+      for (const word of command.replace(/['"]/g, '').split(/\s+/)) {
+        // Longer than any real path, and each prefix of it is stored below.
+        if (word.length > 512) continue;
+        const match = word.match(/^\$\$?(?:\(1\)|\{1\})(\/.*)$/);
+        if (!match) continue;
+        let directory = expandInstallPath(match[1], resolveVar).replace(/\/+/g, '/').replace(/\/$/, '');
+        // Creating a directory creates the ones above it as well.
+        while (directory && !directories.has(directory)) {
+          directories.add(directory);
+          directory = directory.slice(0, directory.lastIndexOf('/'));
+        }
+      }
+    }
+  }
+  return directories;
+}
+
+function expandInstallPath(text, resolveVar) {
+  const out = text
+    .replace(/\$(?:\(CONF_DIR\)|\{CONF_DIR\})/g, '/etc')
+    .replace(/\$(?:\(config_directory\)|\{config_directory\})/g, '/etc/config');
+  if (!resolveVar) return out;
+  return out.replace(/\$\(([A-Za-z0-9_-]+)\)|\$\{([A-Za-z0-9_-]+)\}/g, (m, p1, p2) => {
+    const resolved = resolveVar((p1 || p2).trim());
+    return resolved !== null ? resolved : m;
+  });
+}
+
 // `resolveVar` lets the caller resolve a name once for all the install lines it
 // reads out of one Makefile, instead of once per line: resolution is a pure
 // function of the text and the name, so a resolver belonging to one text
 // answers exactly as a fresh resolution would. Omit it and every line builds
-// its own.
+// its own. `directories` are the ones the recipes create, see above.
 //
 // Only a single command is read. Its destination is the word after `-t`, or
 // else its last word, and has to start with `$(1)`. A line that chains
 // commands, or that continues without `-t`, is left undetermined.
-export function extractInstalledConfigPath(contentLine, makefileText, resolveVar = null) {
+export function extractInstalledConfigPath(contentLine, makefileText, resolveVar = null, directories = null) {
   if (/;|&&|\|/.test(contentLine)) return { paths: [], unresolvable: true };
   const continued = /\\\s*$/.test(contentLine);
   const words = contentLine.replace(/\\\s*$/, '').trim().split(/\s+/).filter(Boolean);
@@ -1834,32 +1911,27 @@ export function extractInstalledConfigPath(contentLine, makefileText, resolveVar
   }
   let target = destination[1];
 
-  let resolve = resolveVar;
-  const expandVars = (str) => {
-    let out = str
-      .replace(/\$(?:\(CONF_DIR\)|\{CONF_DIR\})/g, '/etc')
-      .replace(/\$(?:\(config_directory\)|\{config_directory\})/g, '/etc/config');
-    if (makefileText) {
-      if (!resolve) resolve = makefileVarResolver(makefileText);
-      out = out.replace(/\$\(([A-Za-z0-9_-]+)\)|\$\{([A-Za-z0-9_-]+)\}/g, (m, p1, p2) => {
-        const resolved = resolve((p1 || p2).trim());
-        return resolved !== null ? resolved : m;
-      });
-    }
-    return out;
-  };
+  const resolve = resolveVar || (makefileText ? makefileVarResolver(makefileText) : null);
+  const expandVars = (str) => expandInstallPath(str, resolve);
 
   target = expandVars(target).replace(/['"]/g, '').replace(/\/+/g, '/');
 
-  if (/\$[({]/.test(target) || !target.startsWith('/')) {
+  // A `)` left over belongs to a make function around the command.
+  if (/\$[({]|\)/.test(target) || !target.startsWith('/')) {
     return { paths: [], unresolvable: true };
+  }
+
+  // Only a directory, with the command that names it above the hunk.
+  if (words.length === 0 && (/^\/etc\/config\/?$/.test(target) || directories?.has(target.replace(/\/$/, '')))) {
+    return { paths: [], unresolvable: false };
   }
 
   const underEtc = (path) => path === '/etc' || path.startsWith('/etc/');
 
   // A destination that is a directory takes each source under its own name.
-  if (target === '/etc' || target === '/etc/config' || target.endsWith('/')) {
+  if (target === '/etc' || target === '/etc/config' || target.endsWith('/') || directories?.has(target)) {
     const dir = target.endsWith('/') ? target : target + '/';
+    if (!underEtc(dir)) return { paths: [], unresolvable: false };
     const paths = [];
     for (const rawSource of rawSources) {
       const basename = expandVars(rawSource).replace(/['"]/g, '').split('/').pop();
@@ -1869,7 +1941,7 @@ export function extractInstalledConfigPath(contentLine, makefileText, resolveVar
       // directory made a Makefile that correctly lists '/etc/config/foo' look
       // as though it were missing an entry for '/etc/config/'.
       if (!basename || basename === '.' || basename === '..' || /[*?[\]$({]/.test(basename)) {
-        return { paths: [], unresolvable: true };
+        return { paths: [], unresolvable: true, directory: dir };
       }
       paths.push(dir + basename);
     }
@@ -2534,10 +2606,31 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
       let installPackageCertain = true;
       const rawInstalledConfigLines = [];
 
+      // A command can run over several lines and is judged as a whole, once
+      // any of them was added.
+      let command = null;
+      const finishCommand = () => {
+        if (command === null) return;
+        const { parts, added } = command;
+        command = null;
+        if (!added) return;
+        const text = unwrapConditionalCommand(parts
+          .map((part, i) => i < parts.length - 1 ? part.replace(/\\$/, '') : part).join(' '));
+        if (!installsConfiguration(text)) return;
+        MakefileInstallsConfig = true;
+        rawInstalledConfigLines.push({
+          pkg: currentInstallPackage,
+          pkgCertain: installPackageCertain,
+          contentLine: text,
+          parts
+        });
+      };
+
       for (const line of lines) {
         // Also check diff hunk headers (lines starting with @@) for endef/define
         // since they may contain context lines that close or open blocks
         if (/^@@/.test(line)) {
+          finishCommand();
           // Git shows the nearest preceding function-like context line after
           // the second '@@'. If that context is anything other than a conffiles
           // define, the hunk lives outside any conffiles block seen in an
@@ -2598,6 +2691,7 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
           // 'endef' does — its body must not be validated as conffiles paths.
           const defineMatch = contentLine.match(/^define\s+(\S+)/);
           if (defineMatch) {
+            finishCommand();
             const installMatch = defineMatch[1].match(/^Package\/([^\/\s]+)\/install$/);
             if (installMatch) {
               currentInstallPackage = installMatch[1];
@@ -2616,6 +2710,7 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
             continue;
           }
           if (contentLine.match(/^endef/)) {
+            finishCommand();
             inConffiles = false;
             currentPackage = '';
             currentInstallPackage = '';
@@ -2623,23 +2718,12 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
             continue;
           }
 
-          if (line.startsWith('+')) {
-            // Only genuine configuration asks for a conffiles entry:
-            // INSTALL_CONF is the macro for installing it and /etc/config/ is
-            // the UCI home. A bare `$(1)/etc` used to qualify as well, which
-            // demanded conffiles for capability files, profile.d snippets and
-            // other /etc payload that is not user configuration at all.
-            const isInstallLine = contentLine.includes('INSTALL_CONF') ||
-              (contentLine.includes('$(1)/etc/config') && !contentLine.includes('INSTALL_DIR'));
-            if (isInstallLine) {
-              MakefileInstallsConfig = true;
-              rawInstalledConfigLines.push({
-                pkg: currentInstallPackage,
-                pkgCertain: installPackageCertain,
-                contentLine
-              });
-            }
+          if (command === null) command = { parts: [], added: false };
+          command.parts.push(contentLine.trim());
+          if (line.startsWith('+')) command.added = true;
+          if (!/\\\s*$/.test(contentLine)) finishCommand();
 
+          if (line.startsWith('+')) {
             if (inConffiles) {
               conffilesCheckRun = true;
 
@@ -2713,6 +2797,8 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
         }
       }
 
+      finishCommand();
+
       const defaultPkgName = filePath ? filePath.replace(/\/Makefile$/, '').split('/').pop() : '';
       const definedPackages = extractDefinedPackages(rawChunk);
 
@@ -2726,13 +2812,20 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
         // they share what each name resolves to, and so do the recipe names.
         const resolveVar = makefileVarResolver(sourceText);
         const resolvePkgName = makefilePkgNameResolver(sourceText);
+        const directories = extractCreatedDirectories(sourceText, resolveVar);
+        let conffilesMap = null;
+        const listsDirectory = (pkg, directory) => {
+          conffilesMap ??= extractConffilesMap(sourceText);
+          const entries = conffilesMap.get(pkg);
+          return entries !== undefined && conffilesLiteralCovers(entries, directory, directory.split('/'));
+        };
         for (const item of rawInstalledConfigLines) {
-          const { paths: resolvedPaths, unresolvable } = extractInstalledConfigPath(item.contentLine, sourceText, resolveVar);
+          const { paths: resolvedPaths, unresolvable, directory } = extractInstalledConfigPath(item.contentLine, sourceText, resolveVar, directories);
           let pkg = item.pkg;
           let pkgCertain = item.pkgCertain !== false;
           if (!pkg || !pkgCertain) {
-            const fromText = linePackages.get(item.contentLine.trim());
-            if (typeof fromText === 'string') {
+            const fromText = item.parts.map(part => linePackages.get(part)).find(name => typeof name === 'string');
+            if (fromText !== undefined) {
               pkg = fromText;
               pkgCertain = true;
             }
@@ -2747,8 +2840,9 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
             }
           } else if (unresolvable) {
             // An INSTALL_CONF outside /etc installs no conffile. Only a
-            // destination that could not be read leaves the check open.
-            undetermined = true;
+            // destination that could not be read leaves the check open, unless
+            // the list names the whole directory the files go to.
+            if (!directory || !listsDirectory(pkg, directory)) undetermined = true;
           }
         }
         return { files, undetermined };
@@ -2756,41 +2850,9 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
 
       if (MakefileInstallsConfig) {
         const { files: installedConfigFiles, undetermined: hasUndeterminedConfigPath } = resolveConfigEntries(rawChunk);
-        if (hasUndeterminedConfigPath) {
-          if (isAddedMakefile || typeof fetchFileContent !== 'function') {
-            notices.push(`Could not safely determine installed configuration path(s) under /etc/ to verify conffiles coverage.`);
-            isValidationIncomplete = true;
-          } else {
-            pendingAsyncChecks.push(async () => {
-              try {
-                const headText = await fetchFileContent(filePath);
-                if (headText === null || headText === undefined) {
-                  notices.push(`Could not fetch '${filePath}' to verify conffiles section.`);
-                  return { incomplete: true };
-                }
-                const resolvedFromHead = resolveConfigEntries(headText);
-                if (resolvedFromHead.undetermined) {
-                  notices.push(`Could not safely determine installed configuration path(s) under /etc/ to verify conffiles coverage.`);
-                  return { incomplete: true };
-                }
-                if (resolvedFromHead.files.length === 0) return { incomplete: false };
-                const headMap = extractConffilesMap(headText);
-                const headDefinedPkgs = extractDefinedPackages(headText);
-                const res = validateConffilesCoverage(headMap, resolvedFromHead.files, defaultPkgName, errors, successes, headDefinedPkgs, isAddedMakefile, notices);
-                if (res?.incomplete) return { incomplete: true };
-              } catch (err) {
-                notices.push(`Could not complete conffiles validation because of an error fetching '${filePath}': ${err?.message || err}`);
-                return { incomplete: true };
-              }
-            });
-          }
-        } else if (installedConfigFiles.length === 0) {
+        if (!hasUndeterminedConfigPath && installedConfigFiles.length === 0) {
           // Every install line resolved, and none of them under /etc.
-        } else if (isAddedMakefile) {
-          const diffMap = extractConffilesMap(rawChunk);
-          const res = validateConffilesCoverage(diffMap, installedConfigFiles, defaultPkgName, errors, successes, definedPackages, isAddedMakefile, notices);
-          if (res?.incomplete) isValidationIncomplete = true;
-        } else if (typeof fetchFileContent === 'function') {
+        } else if (!isAddedMakefile && typeof fetchFileContent === 'function') {
           pendingAsyncChecks.push(async () => {
             try {
               const headText = await fetchFileContent(filePath);
@@ -2798,28 +2860,31 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
                 notices.push(`Could not fetch '${filePath}' to verify conffiles section.`);
                 return { incomplete: true };
               }
-              const headMap = extractConffilesMap(headText);
-              const headDefinedPkgs = extractDefinedPackages(headText);
               // The head Makefile shows the whole recipe each install line
-              // sits in, which the hunk around it often does not, so prefer
-              // what it resolves and keep the diff's entries when it resolves
-              // less. The conffiles blocks are read from the same text, so the
-              // two sides always name packages the same way.
-              const fromHead = resolveConfigEntries(headText);
-              const resolveHeadPkgName = makefilePkgNameResolver(headText);
-              const entries = (!fromHead.undetermined && fromHead.files.length > 0)
-                ? fromHead.files
-                // The hunk the diff's entries were named against need not carry
-                // the assignment behind a '$(PKG_NAME)' recipe name, so name
-                // them against the text the blocks are read from.
-                : installedConfigFiles.map(file => ({ ...file, pkg: resolveHeadPkgName(file.pkg) }));
-              const res = validateConffilesCoverage(headMap, entries, defaultPkgName, errors, successes, headDefinedPkgs, isAddedMakefile, notices);
-              if (res?.incomplete) return { incomplete: true };
+              // sits in, which the hunk around it often does not: the package
+              // it belongs to and the directories created for it. The
+              // conffiles blocks are read from the same text, so the two sides
+              // always name packages the same way.
+              const { files, undetermined } = resolveConfigEntries(headText);
+              if (undetermined) {
+                notices.push(`Could not safely determine installed configuration path(s) under /etc/ to verify conffiles coverage.`);
+              }
+              if (files.length === 0) return { incomplete: undetermined };
+              const res = validateConffilesCoverage(extractConffilesMap(headText), files, defaultPkgName, errors,
+                undetermined ? [] : successes, extractDefinedPackages(headText), isAddedMakefile, notices);
+              return { incomplete: undetermined || Boolean(res?.incomplete) };
             } catch (err) {
               notices.push(`Could not complete conffiles validation because of an error fetching '${filePath}': ${err?.message || err}`);
               return { incomplete: true };
             }
           });
+        } else if (hasUndeterminedConfigPath) {
+          notices.push(`Could not safely determine installed configuration path(s) under /etc/ to verify conffiles coverage.`);
+          isValidationIncomplete = true;
+        } else if (isAddedMakefile) {
+          const diffMap = extractConffilesMap(rawChunk);
+          const res = validateConffilesCoverage(diffMap, installedConfigFiles, defaultPkgName, errors, successes, definedPackages, isAddedMakefile, notices);
+          if (res?.incomplete) isValidationIncomplete = true;
         } else if (MakefileHasConffiles) {
           const diffMap = extractConffilesMap(rawChunk);
           const res = validateConffilesCoverage(diffMap, installedConfigFiles, defaultPkgName, errors, successes, definedPackages, isAddedMakefile, notices);
