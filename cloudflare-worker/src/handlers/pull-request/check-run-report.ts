@@ -18,6 +18,10 @@ export interface CheckRunPayload {
 
 export const INCOMPLETE_NOTE = ' Some of this pull request could not be inspected, so this check reports neutral instead of a pass — see the warnings in the details below.';
 
+// A check with findings is neutral only when the repository's settings were
+// unreadable, and then the findings come from the default rules.
+const DEFAULT_RULES_SUMMARY = "This repository's settings could not be read. What the default rules found is listed in the details below and does not fail this check.";
+
 export function buildCheckRunPayloads(
   report: AggregatedReport,
   headSha: string
@@ -81,13 +85,13 @@ export function buildCheckRunPayloads(
         status: 'completed',
         conclusion: formalityConclusion,
         output: {
-          title: formalityPassed
-            ? (formalityConclusion === 'neutral' ? 'Git & Commits: Partially checked' : 'Git & Commits: Passed')
-            : 'Git & Commits: Failed',
+          title: formalityConclusion === 'neutral'
+            ? 'Git & Commits: Partially checked'
+            : (formalityPassed ? 'Git & Commits: Passed' : 'Git & Commits: Failed'),
           summary: (formalityPassed
             ? 'All commits follow the commit message guidelines.'
-            : 'Some commits do not follow the commit message guidelines — open the details below to see what to change.') +
-            (formalityConclusion === 'neutral' ? INCOMPLETE_NOTE : ''),
+            : formalityConclusion === 'neutral' ? DEFAULT_RULES_SUMMARY : 'Some commits do not follow the commit message guidelines — open the details below to see what to change.') +
+            (formalityPassed && formalityConclusion === 'neutral' ? INCOMPLETE_NOTE : ''),
           text: safeTruncate(formalityOutputText)
         }
       }
@@ -100,13 +104,13 @@ export function buildCheckRunPayloads(
         status: 'completed',
         conclusion: makefileConclusion,
         output: {
-          title: makefilePassed
-            ? (makefileConclusion === 'neutral' ? 'OpenWrt Makefiles: Partially checked' : 'OpenWrt Makefiles: Passed')
-            : 'OpenWrt Makefiles: Failed',
+          title: makefileConclusion === 'neutral'
+            ? 'OpenWrt Makefiles: Partially checked'
+            : (makefilePassed ? 'OpenWrt Makefiles: Passed' : 'OpenWrt Makefiles: Failed'),
           summary: (makefilePassed
             ? 'The changed package files follow the OpenWrt packaging guidelines.'
-            : 'Some package files need fixing — open the details below to see what to change.') +
-            (makefileConclusion === 'neutral' ? INCOMPLETE_NOTE : ''),
+            : makefileConclusion === 'neutral' ? DEFAULT_RULES_SUMMARY : 'Some package files need fixing — open the details below to see what to change.') +
+            (makefilePassed && makefileConclusion === 'neutral' ? INCOMPLETE_NOTE : ''),
           text: safeTruncate(makefileOutputText)
         }
       }
@@ -119,19 +123,19 @@ export function buildCheckRunPayloads(
         status: 'completed',
         conclusion: patchesConclusion,
         output: {
-          title: patchesPassed
-            ? (patchesConclusion === 'neutral'
-                ? 'Code Patches: Partially checked'
-                : (patchesWarned ? 'Code Patches: Passed with warnings' : 'Code Patches: Passed'))
-            : 'Code Patches: Failed',
+          title: patchesConclusion === 'neutral'
+            ? 'Code Patches: Partially checked'
+            : (patchesPassed
+                ? (patchesWarned ? 'Code Patches: Passed with warnings' : 'Code Patches: Passed')
+                : 'Code Patches: Failed'),
           summary: (patchesPassed
             ? (patchesWarned
                 ? 'No patch file blocks this pull request, but some carry warnings — open the details below to see what they are.'
                 : (patchesConclusion === 'neutral'
                     ? 'No problems were found in the patch files that could be read.'
                     : patchesCleanSummary))
-            : patchesFailedSummary) +
-            (patchesConclusion === 'neutral' ? INCOMPLETE_NOTE : ''),
+            : patchesConclusion === 'neutral' ? DEFAULT_RULES_SUMMARY : patchesFailedSummary) +
+            (patchesPassed && patchesConclusion === 'neutral' ? INCOMPLETE_NOTE : ''),
           text: safeTruncate(patchesText)
         }
       }

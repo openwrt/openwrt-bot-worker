@@ -315,19 +315,22 @@ export async function loadPullRequestContext(
   // parseAndValidateConfig answers the defaults, with no error, for a null
   // text - which is the right answer for a repository that ships no config and
   // the wrong one for a config GitHub would not serve.
-  const configUnread = Boolean(setup.configFailed);
   const labelerUnread = Boolean(setup.labelerFailed);
-  if (configUnread) {
+  if (setup.configFailed) {
     console.warn(`Repository config .github/formalities.json in ${repoFullname} could not be read, so every check below ran with its default setting: the checks that read it report themselves unchecked rather than passing or failing on settings this repository may not have.`);
   }
   if (labelerUnread) {
     console.warn(`Labeler rules .github/labeler.yml in ${repoFullname} could not be read, so no label was derived from them. This is not a repository without labeler rules.`);
   }
 
-  const { config, error: configError, partial: configPartial } = parseAndValidateConfig(setup.configText);
+  const { config, error: parseError, partial: configPartial } = parseAndValidateConfig(setup.configText);
+  const configError = setup.configNotText ? 'it is not a text file' : parseError;
   if (configError) {
     console.warn(`Repository config .github/formalities.json in ${repoFullname}: ${configPartial ? 'the fields named below fell back to their defaults, the rest of the file was used' : 'could not be used at all, falling back to the defaults'}: ${configError}`);
   }
+  // A file that does not parse says as little about the repository's rules as
+  // one GitHub would not serve.
+  const configUnread = Boolean(setup.configFailed) || Boolean(configError && !configPartial);
 
   const commits = setup.commits || [];
   const commitsCount = setup.commitsTotal || commits.length;

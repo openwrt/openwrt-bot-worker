@@ -87,7 +87,8 @@ export async function syncPrComment(
   const { config, repoFullname, prNumber, client, getCommentsScanWithRetry } = ctx;
   const { allPassed, isValidationIncomplete, allFormalityErrors, allMakefileErrors, allPatchesErrors, allPrWarnings } = report;
 
-  if (!config.enable_comments) {
+  // Whether the repository wants comments at all is one of the unread settings.
+  if (!config.enable_comments || ctx.configUnread) {
     return;
   }
 

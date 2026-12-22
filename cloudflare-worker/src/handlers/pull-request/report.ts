@@ -188,8 +188,10 @@ export function aggregateReport(
   const patchesIncomplete = deepScanIncomplete || patchChecksIncomplete;
   const isValidationIncomplete = formalityIncomplete || makefileIncomplete || patchesIncomplete;
 
+  // Without the repository's own settings a finding may come from a rule it
+  // switched off, so nothing found on the defaults can fail a check.
   const conclusionFor = (passed: boolean, incomplete: boolean): 'success' | 'failure' | 'neutral' =>
-    (!passed ? 'failure' : (incomplete ? 'neutral' : 'success'));
+    (ctx.configUnread ? 'neutral' : (!passed ? 'failure' : (incomplete ? 'neutral' : 'success')));
 
   const formalityConclusion = conclusionFor(formalityPassed, formalityIncomplete);
   const makefileConclusion = conclusionFor(makefilePassed, makefileIncomplete);

@@ -12,7 +12,7 @@ export async function syncLabels(
   report: AggregatedReport,
   queue: GitHubWriteQueue
 ): Promise<void> {
-  const { prNumber, repoFullname, baseBranch, token, client, existingLabels, config, labelerText, action } = ctx;
+  const { prNumber, repoFullname, baseBranch, token, client, existingLabels, config, configUnread, labelerText, action } = ctx;
   const { allPassed } = report;
   const { packageState, packageStateKnown, usePrWidePatch, prPatch, commitDetails } = patchesResult;
 
@@ -46,6 +46,11 @@ export async function syncLabels(
 
   if (!branchMoved && (action === 'synchronize' || action === 'reopened') && currentPrLabels.has('stale')) {
     enqueueRemove(spelledAsOnPr('stale'));
+  }
+
+  // Every label below depends on a setting or a verdict this run does not have.
+  if (configUnread) {
+    return;
   }
 
   if (!allPassed) {

@@ -62,9 +62,17 @@ export async function handleIssuesEvent(
     throw new Error(`Repository config .github/formalities.json in ${repoFullname} was lost to a partial GraphQL error, so the issue labeller cannot tell whether it is enabled`);
   }
 
-  const { config: issueConfig, error: configError } = parseAndValidateConfig(configRes?.content ?? null);
+  if (configRes?.exists && configRes.content === null) {
+    throw new Error(`Repository config .github/formalities.json in ${repoFullname} is not a text file, so the issue labeller cannot tell whether it is enabled`);
+  }
+
+  const { config: issueConfig, error: configError, partial: configPartial } = parseAndValidateConfig(configRes?.content ?? null);
+  // A file that does not parse cannot say whether the labeller is on either.
+  if (configError && !configPartial) {
+    throw new Error(`Repository config .github/formalities.json in ${repoFullname} could not be parsed, so the issue labeller cannot tell whether it is enabled: ${configError}`);
+  }
   if (configError) {
-    console.warn(`Repository config .github/formalities.json in ${repoFullname} could not be parsed, falling back to the defaults: ${configError}`);
+    console.warn(`Repository config .github/formalities.json in ${repoFullname}: the fields named here fell back to their defaults: ${configError}`);
   }
 
   if (!issueConfig.enable_issue_labeller) {
@@ -79,6 +87,9 @@ export async function handleIssuesEvent(
   // unmarked empty result says the file is not there.
   if (labellerFile?.failed) {
     throw new Error(`Issue labeller rules .github/issue-labeller.yml in ${repoFullname} were lost to a partial GraphQL error, so this issue cannot be labelled from them`);
+  }
+  if (labellerFile?.exists && labellerFile.content === null) {
+    throw new Error(`Issue labeller rules .github/issue-labeller.yml in ${repoFullname} are not a text file, so this issue cannot be labelled from them`);
   }
   const labellerConfig = (labellerFile && !labellerFile.error && labellerFile.content)
     ? (parseIssueLabellerYaml(labellerFile.content) || DEFAULT_ISSUE_LABELLER_CONFIG)

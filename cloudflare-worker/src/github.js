@@ -353,8 +353,8 @@ export async function graphqlFetchRepoLabels(token, repoFullname, onCall) {
 // the REST commits listing delivered (see restCommitFromGraphql), so the
 // checks that consume them did not have to learn a second vocabulary.
 //
-// Returns { labels, configText, configFailed, labelerText, labelerFailed,
-// commits, commitsTotal, comments }.
+// Returns { labels, configText, configFailed, configNotText, labelerText,
+// labelerFailed, commits, commitsTotal, comments }.
 // A missing file yields null text (callers fall back to their defaults, like
 // the REST 404 used to), and `configFailed`/`labelerFailed` tell that absence
 // apart from a file a partial GraphQL error took away: only an unmarked null
@@ -512,12 +512,14 @@ export async function graphqlFetchRepoSetup(token, repoFullname, ref, configPath
   const configText = typeof repo.cfg?.text === 'string' ? repo.cfg.text : null;
   const labelerText = typeof repo.labeler?.text === 'string' ? repo.labeler.text : null;
 
+  // GitHub serves no text for a binary file, which is not an absent file.
   const setup = {
     labels,
     configText,
     configFailed: configText === null && fieldLost('cfg'),
+    configNotText: configText === null && Boolean(repo.cfg),
     labelerText,
-    labelerFailed: labelerText === null && fieldLost('labeler'),
+    labelerFailed: labelerText === null && (fieldLost('labeler') || Boolean(repo.labeler)),
     commits: null,
     commitsTotal: 0,
     commitsPagingCapped: false,
@@ -527,7 +529,7 @@ export async function graphqlFetchRepoSetup(token, repoFullname, ref, configPath
   // no-pull-request path returns before those are ever looked at.
   const lost = [setup.configFailed && configPath, setup.labelerFailed && labelerPath].filter(Boolean);
   if (lost.length > 0) {
-    console.warn(`GraphQL repository setup for ${repoFullname} lost ${lost.join(' and ')} to a partial error: reported as unread, not as absent`);
+    console.warn(`GraphQL repository setup for ${repoFullname} could not read ${lost.join(' and ')}: reported as unread, not as absent`);
   }
   if (!withPr) return setup;
 
