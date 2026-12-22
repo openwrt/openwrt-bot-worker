@@ -3474,8 +3474,12 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
       (missing.includes(PATCH_HEADERS[0])
         ? ". Patches are also concatenated into a single mbox stream for 'git am', where the separator line is the only thing that keeps them apart"
         : '');
+    // 'git am' applies a lone patch without the separator, so its absence
+    // alone does not block.
+    const fails = (headers) => headers.some(h => h !== PATCH_HEADERS[0]);
     if (addedHere.has(patchFile) || isAddedByPullRequest?.(patchFile)) {
-      return { error: `- Embedded patch file '${patchFile}' is missing ${names(missing)}. ${howToFix}` };
+      const finding = `Embedded patch file '${patchFile}' is missing ${names(missing)}. ${howToFix}`;
+      return fails(missing) ? { error: `- ${finding}` } : { warning: finding };
     }
 
     // The file is read after the change, so a header absent now may have
@@ -3484,7 +3488,8 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
     // have it.
     const removed = missing.filter(h => chunksOf.get(patchFile).some(c => h.removed.test(c)));
     if (removed.length > 0) {
-      return { error: `- Embedded patch file '${patchFile}' loses ${names(removed)} in this change. ${howToFix}` };
+      const finding = `Embedded patch file '${patchFile}' loses ${names(removed)} in this change. ${howToFix}`;
+      return fails(removed) ? { error: `- ${finding}` } : { warning: finding };
     }
     // Over a third of the patches in the OpenWrt trees predate the rule.
     // Editing one inherits a problem its author did not create, so it is
@@ -3528,6 +3533,7 @@ export async function validateEmbeddedPatches(commitPatch, CONFIG, fetchFileCont
 // What an embedded patch needs for 'git am'. The envelope is required because
 // tree patches are also concatenated into one mbox stream, where it is the
 // only separator: without it, 'git am' makes a single commit of two patches.
+// It is only warned about, since a patch applied by itself does without it.
 // 'Date:' is not required, 'git am' fills it in.
 const PATCH_HEADERS = [
   ["the 'From <commit hash> Mon Sep 17 00:00:00 2001' mbox separator line", /From\s+[0-9a-fA-F]{40,64}\s+Mon\s+Sep\s+17\s+00:00:00\s+2001\r?$/],

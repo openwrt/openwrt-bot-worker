@@ -44,7 +44,7 @@ GitHub lists at most 250 commits of a pull request. The check run says so when c
 
 ## Code Patches
 
-*   **Headers** (`check_patch_headers`): a patch without the `From <hash>` line, `From:` or `Subject:` that `git format-patch` writes. Editing an older patch that already lacks them is a warning.
+*   **Headers** (`check_patch_headers`): a patch without the `From <hash>` line, `From:` or `Subject:` that `git format-patch` writes. A patch that lacks only the `From <hash>` line is a warning, and so is editing an older patch that already lacks any of them.
 *   **Refresh** (`check_patch_refresh`, warning): a patch that `make package/<name>/refresh` did not write.
 
 ## Partially checked
