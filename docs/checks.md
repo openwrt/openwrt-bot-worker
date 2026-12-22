@@ -49,7 +49,7 @@ GitHub lists at most 250 commits of a pull request. The check run says so when c
 
 ## Partially checked
 
-A check run that found nothing but could not inspect everything, because the pull request was too large for the API budget, reports the neutral conclusion *Partially checked* instead of a pass. It does not block merging. A check run that found problems still fails.
+A check run that found nothing but could not inspect everything, because the pull request was too large for the API budget, reports the neutral conclusion *Partially checked* instead of a pass. The same goes for a changed file whose name the bot cannot read. It does not block merging. A check run that found problems still fails.
 
 ## Overrides
 

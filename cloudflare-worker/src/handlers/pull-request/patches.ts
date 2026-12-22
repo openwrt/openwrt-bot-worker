@@ -3,6 +3,7 @@ import {
   splitPrPatchByCommit,
   normalizeDiff
 } from '../../core/patch-utils.ts';
+import { dropCommitMessage, plainPaths, quotesDiff } from '../../core/patch-headers.ts';
 import { CHERRY_PICK_MARKER } from '../../core/policy.ts';
 import { collectPackageMakefiles } from '../../validators.js';
 import { wasAttemptDeclined } from '../../github.js';
@@ -39,6 +40,10 @@ export interface ResolvedPatchesResult {
   upstreamFetchFailures: number;
   upstreamNotInRepo: number;
   commitDetailsIncomplete: boolean;
+  // A changed file has a name the checks cannot read.
+  unreadFileNames: boolean;
+  // A commit message quotes a diff that could not be told from the real one.
+  patchHasQuotedDiff: boolean;
   packageState: { isNewPackage: boolean; isDroppedPackage: boolean };
   packageStateKnown: boolean;
   // Package Makefiles the scanned patches add or remove (see
@@ -69,15 +74,43 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
     }
   }
 
-  let splitCommitPatches = new Map<string, string>();
+  let unreadFileNames = false;
+  let patchHasQuotedDiff = false;
+  const withPlainPaths = (patch: string): string => {
+    const plain = plainPaths(patch);
+    if (plain.unreadFiles > 0) unreadFileNames = true;
+    return plain.text;
+  };
+
+  const readCommitPatch = (raw: string, commit: any): string => {
+    const part = dropCommitMessage(raw, commit);
+    if (part === null) patchHasQuotedDiff = true;
+    return withPlainPaths(part ?? raw);
+  };
+
+  const splitCommitPatches = new Map<string, string>();
   if (prWidePatchText !== null) {
-    splitCommitPatches = splitPrPatchByCommit(prWidePatchText, commits);
+    for (const [sha, part] of splitPrPatchByCommit(prWidePatchText, commits)) {
+      splitCommitPatches.set(sha, withPlainPaths(part));
+    }
     for (const sha of splitCommitPatches.keys()) {
       if (!fileBatchLoader.hasRefSource(sha)) {
         fileBatchLoader.setRefSource(sha, 'base');
       }
     }
   }
+
+  // Put together from the commits' own parts, which no longer have the
+  // messages in them. That takes a part for every commit with a diff.
+  const partsCoverSeries = splitCommitPatches.size > 0 && commits.every(
+    (c: any) => splitCommitPatches.has(c.sha) || (c.parents || []).length > 1 || c.changed_files === 0
+  );
+  const readPrWidePatch = (raw: string): string => {
+    if (partsCoverSeries) return [...splitCommitPatches.values()].join('');
+    if (commits.length === 1) return readCommitPatch(raw, commits[0]);
+    if (commits.some((c: any) => quotesDiff(c.commit?.message))) patchHasQuotedDiff = true;
+    return withPlainPaths(raw);
+  };
 
   // Determine how many commits actually require an individual patch fetch
   const commitsToFetch = commits.filter(
@@ -89,7 +122,7 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
 
   if (usePrWidePatch) {
     if (prWidePatchText !== null) {
-      prPatch = prWidePatchText;
+      prPatch = readPrWidePatch(prWidePatchText);
     } else if (canFetchCommits) {
       console.warn(`Fetching the ${commitsToFetch.length} commit patches one by one instead.`);
       usePrWidePatch = false;
@@ -100,7 +133,7 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
     console.warn(`Insufficient headroom to fetch ${commitsToFetch.length} commit patches (${remainingCalls} calls remaining before reserve). Falling back to PR-wide patch.`);
     usePrWidePatch = true;
     if (prWidePatchText !== null) {
-      prPatch = prWidePatchText;
+      prPatch = readPrWidePatch(prWidePatchText);
     } else {
       patchUnavailable = true;
     }
@@ -182,7 +215,7 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
         const cleanRaw = (patchRes?.raw || "").trim().slice(0, 200);
         throw new Error(`Failed to fetch commit patch for SHA ${sha} (HTTP ${patchRes?.code}): ${cleanRaw}`);
       }
-      commitPatch = patchRes.raw;
+      commitPatch = readCommitPatch(patchRes.raw, commitData);
     }
 
     let isVerbatim = false;
@@ -213,7 +246,7 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
           if (!fileBatchLoader.hasRefSource(targetSha)) {
             fileBatchLoader.setRefSource(targetSha, 'base');
           }
-          upstreamPatch = upstreamRes.raw;
+          upstreamPatch = plainPaths(upstreamRes.raw).text;
           // "Verbatim" is what lets the per-commit audits be skipped, so it is
           // only claimed where those audits run: in PR-wide mode the whole
           // diff is audited at once and no commit is waved through.
@@ -266,11 +299,11 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
       console.warn(`Failed to fetch individual commit patches, falling back to PR-wide patch: ${e.message}`);
       usePrWidePatch = true;
       if (prWidePatchText !== null) {
-        prPatch = prWidePatchText;
+        prPatch = readPrWidePatch(prWidePatchText);
       } else if (commits.length <= 1) {
         const prPatchRes = await startPrPatchFetch();
         if (prPatchRes && prPatchRes.code === 200 && typeof prPatchRes.raw === 'string') {
-          prPatch = prPatchRes.raw;
+          prPatch = readPrWidePatch(prPatchRes.raw);
         } else {
           patchUnavailable = true;
         }
@@ -331,6 +364,8 @@ export async function resolvePatchesAndCommits(ctx: PullRequestContext): Promise
     upstreamFetchFailures: upstreamCounts.fetchFailures,
     upstreamNotInRepo: upstreamCounts.notInRepo,
     commitDetailsIncomplete,
+    unreadFileNames,
+    patchHasQuotedDiff,
     packageState,
     packageStateKnown,
     addedPackageMakefiles,
