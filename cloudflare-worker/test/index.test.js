@@ -1902,7 +1902,7 @@ describe('Backport Cherry-pick and Bypass Validation', () => {
 
       const commitCheck = findCommitCheck();
       assert.ok(commitCheck);
-      assert.strictEqual(commitCheck.conclusion, 'failure');
+      assert.strictEqual(commitCheck.conclusion, 'neutral', 'an override nobody could verify is not a missing one');
     });
 
     test('fails on protected head branch if contributor with CONTRIBUTOR author_association posted [allow branch] comment but lacks write permission', async () => {

@@ -41,6 +41,7 @@ function mockGitHub({ messages, configText = '{"check_signature":false}', config
     checks: [],
     comments: [],
     labels: [],
+    permissionLookups: 0,
     pull: {
       number: 1,
       title: 'readme: fix a typo',
@@ -79,6 +80,7 @@ function mockGitHub({ messages, configText = '{"check_signature":false}', config
       });
     }
     if (url.includes('/permission')) {
+      github.permissionLookups++;
       return permission ? json({ permission, user: { permissions: { push: true } } }) : json({ message: 'Not Found' }, 404);
     }
     if (url === PULL) {
@@ -152,6 +154,35 @@ describe('a pull request event from delivery to check runs', { concurrency: 1 },
     await deliver(github);
 
     assert.match(github.checks[0].output.text, /Fix the file on `openwrt-24\.10`/);
+  });
+
+  // Every upstream commit costs a request, so a long backport used to have
+  // none left for asking whether the author may give the override.
+  for (const count of [5, 25, 40]) {
+    test(`an override in the description is honoured on a backport of ${count} commits`, async () => {
+      const messages = Array.from({ length: count }, (_, i) =>
+        i === 0 ? GOOD_MESSAGE : `${GOOD_MESSAGE}\n(cherry picked from commit ${shaOf(500 + i)})`);
+      const github = mockGitHub({
+        messages,
+        permission: 'write',
+        pull: { body: '[allow cherry-pick]', base: { ref: 'openwrt-24.10', sha: 'b'.repeat(40) } }
+      });
+      await deliver(github);
+
+      assert.notStrictEqual(github.checks[0].conclusion, 'failure');
+      assert.match(github.checks[0].output.text, /bypasses cherry-pick requirement via override command/);
+    });
+  }
+
+  test('no permission is looked up when every commit names its origin', async () => {
+    const github = mockGitHub({
+      messages: [`${GOOD_MESSAGE}\n(cherry picked from commit ${shaOf(500)})`],
+      permission: 'write',
+      pull: { body: '[allow cherry-pick]', base: { ref: 'openwrt-24.10', sha: 'b'.repeat(40) } }
+    });
+    await deliver(github);
+
+    assert.strictEqual(github.permissionLookups, 0);
   });
 
   test('one unusable setting still leaves the others giving verdicts', async () => {

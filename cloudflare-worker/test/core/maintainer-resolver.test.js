@@ -70,7 +70,7 @@ describe('MaintainerResolver', () => {
     assert.strictEqual(callCount, 1);
   });
 
-  test('returns false without calling API when subrequest budget is exhausted', async () => {
+  test('returns null without calling API when subrequest budget is exhausted', async () => {
     let callCount = 0;
     globalThis.fetch = async () => {
       callCount++;
@@ -81,7 +81,7 @@ describe('MaintainerResolver', () => {
     const resolver = createMaintainerResolver('openwrt/openwrt', 'token', budget);
 
     const result = await resolver({ login: 'external-dev' }, 'CONTRIBUTOR');
-    assert.strictEqual(result, false);
+    assert.strictEqual(result, null);
     assert.strictEqual(callCount, 0);
   });
   // Three answers, not two: GitHub saying "no write access" and GitHub saying
@@ -135,7 +135,7 @@ describe('MaintainerResolver', () => {
     assert.strictEqual(budget.used, 1);
   });
 
-  test('answers false, not null, when the reserve stops the lookup from being made', async () => {
+  test('answers null, not false, when the reserve stops the lookup from being made', async () => {
     const originalWarn = console.warn;
     console.warn = () => {};
     try {
@@ -145,10 +145,9 @@ describe('MaintainerResolver', () => {
       const budget = { limit: 50, used: 47, reserve: 5 };
       const resolver = createMaintainerResolver('openwrt/openwrt', 'token', budget);
 
-      // Deliberate: the reserve exists so the three check-run writes, the PR
-      // comment and the label writes always fit, and a run this tight has to
-      // reach them. Changing this to null would turn every tight run neutral.
-      assert.strictEqual(await resolver({ login: 'external-dev' }, 'CONTRIBUTOR'), false);
+      // Only an override asks this question, so a null here leaves the rule
+      // it waives unchecked and touches no other run.
+      assert.strictEqual(await resolver({ login: 'external-dev' }, 'CONTRIBUTOR'), null);
       assert.strictEqual(callCount, 0);
       assert.strictEqual(budget.used, 47, 'and the reserve stays where it was');
     } finally {

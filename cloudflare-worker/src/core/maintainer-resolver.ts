@@ -39,15 +39,14 @@ export function createMaintainerResolver(
       return cache.get(cacheKey)!;
     }
     // Leave the reserve untouched so the terminal writes (labels, PR comment,
-    // check-runs) at the end of the handler always have headroom left. This
-    // one answers false, not null: the warning below is the whole trade the
-    // reserve makes, and a run this tight has to reach its check-run writes.
+    // check-runs) at the end of the handler always have headroom left. A
+    // lookup that was never made says nothing about the user's access.
     if (subrequestBudget.limit - subrequestBudget.reserve - subrequestBudget.used <= 0) {
       if (!budgetWarned) {
         budgetWarned = true;
-        console.warn(`Subrequest budget exhausted (used ${subrequestBudget.used}/${subrequestBudget.limit}, ${subrequestBudget.reserve} reserved): permission lookups skipped, maintainers outside the organization are treated as contributors.`);
+        console.warn(`Subrequest budget exhausted (used ${subrequestBudget.used}/${subrequestBudget.limit}, ${subrequestBudget.reserve} reserved): permission lookups skipped, overrides by maintainers outside the organization stay unverified.`);
       }
-      return false;
+      return null;
     }
     // Cache the pending promise, not the result, so concurrent questions about
     // the same login share a single lookup.
