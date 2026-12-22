@@ -1,5 +1,6 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert';
+import { findOverrides } from '../../src/core/policy.ts';
 import { handlePullRequestEvent } from '../../src/handlers/pull-request/index.ts';
 
 const APP_ID = 12345;
@@ -183,6 +184,33 @@ describe('a pull request event from delivery to check runs', { concurrency: 1 },
     await deliver(github);
 
     assert.strictEqual(github.permissionLookups, 0);
+  });
+
+  test('an override quoted in the description is not one', async () => {
+    const github = mockGitHub({
+      messages: [GOOD_MESSAGE],
+      permission: 'write',
+      pull: { body: '> Use `[allow branch]` to override this check', head: { ref: 'main', sha: shaOf(1) } }
+    });
+    await deliver(github);
+
+    assert.strictEqual(github.checks[0].conclusion, 'failure');
+  });
+
+  test('a command in a code block is not an override, one around it is', () => {
+    const command = '[allow branch]';
+    for (const [text, expected] of [
+      [`\`\`\`\r\n${command}\r\n\`\`\`\r\n`, false],
+      [`~~~~ text\n~~~\n${command}\n~~~~`, false],
+      [`\`\`\`\n${command}`, false],
+      [`\`\`\`\r\nx\r\n\`\`\`\r\n${command}`, true],
+      [`> \`\`\`\n> x\n\n${command}`, true],
+      [`\`\`\`x\`\`\`\n${command}`, true],
+      [`> Why does this fail?\n${command}`, true],
+      [`\`${command}\``, true]
+    ]) {
+      assert.strictEqual(findOverrides(text).branch, expected, JSON.stringify(text));
+    }
   });
 
   test('one unusable setting still leaves the others giving verdicts', async () => {

@@ -9,8 +9,7 @@ import { createGitHubClient } from '../../core/github-client.ts';
 import {
   IGNORED_USERS,
   MAINTAINER_ASSOCIATIONS,
-  ALLOW_BRANCH_PATTERN,
-  ALLOW_CHERRY_PICK_PATTERN,
+  findOverrides,
   CHERRY_PICK_MARKER,
   isProtectedHeadBranch
 } from '../../core/policy.ts';
@@ -180,8 +179,8 @@ export async function loadPullRequestContext(
     // override, which the scan then reports as unverified. Any other comment
     // would cost a full run for as long as the lookup keeps failing.
     const commenter = await isMaintainerUser(data.comment?.user, data.comment?.author_association);
-    const commentBody = data.comment?.body || '';
-    const carriesOverride = ALLOW_BRANCH_PATTERN.test(commentBody) || ALLOW_CHERRY_PICK_PATTERN.test(commentBody);
+    const commentOverrides = findOverrides(data.comment?.body);
+    const carriesOverride = commentOverrides.branch || commentOverrides.cherryPick;
     if (commenter === false || (commenter === null && !carriesOverride)) {
       return { kind: 'response', response: new Response("Ignored non-maintainer issue comment", { status: 200 }) };
     }
@@ -386,8 +385,7 @@ export async function loadPullRequestContext(
   }
 
   const association = (prData.author_association || 'NONE').toUpperCase();
-  const bodyRequestsBranchBypass = ALLOW_BRANCH_PATTERN.test(prBody);
-  const bodyRequestsCherryPickBypass = ALLOW_CHERRY_PICK_PATTERN.test(prBody);
+  const { branch: bodyRequestsBranchBypass, cherryPick: bodyRequestsCherryPickBypass } = findOverrides(prBody);
 
   // Resolved on demand, like the comment scan above: for an outside
   // contributor the answer costs a subrequest (see createMaintainerResolver),
