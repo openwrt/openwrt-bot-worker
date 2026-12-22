@@ -118,6 +118,12 @@ diff --git a/package/utils/newpkg/Makefile b/package/utils/newpkg/Makefile
       expect: { errors: 'not a usable checksum' }
     },
     {
+      name: 'does not read the line after an empty PKG_HASH as its value',
+      head: bash('5.3', sourceUrl, 'PKG_HASH:=', 'PKG_LICENSE:=MIT'),
+      base: bash('5.2', sourceUrl, pinned),
+      expect: { findings: 'drops its PKG_HASH', errors: [] }
+    },
+    {
       name: 'leaves packages without any checksum alone',
       head: ['PKG_NAME:=base-files', 'PKG_RELEASE:=2'],
       base: ['PKG_NAME:=base-files', 'PKG_RELEASE:=1'],

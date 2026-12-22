@@ -54,6 +54,18 @@ describe('validateMakefileContext', () => {
       title: 'accepts version bump with leading zero difference (Makefile has zero, subject does not)',
       message: 'mypkg: update to 2026.7.4', makefile: 'package/utils/mypkg/Makefile', version: '2026.07.04'
     },
+    ...[
+      ['openssh: update to 10.3p1', '10.3_p1'],
+      ['avahi: update to 0.9-rc4', '0.9_rc4'],
+      ['imagemagick: update to 7.1.2-21', '7.1.2.21'],
+      ['libre2: update to 2025-11-05', '2025.11.05']
+    ].map(([message, version]) => ({
+      title: `accepts the upstream spelling of ${version}`, message, makefile: BASH, version
+    })),
+    {
+      title: 'does not read a comment as part of the version',
+      message: 'bash: update to 5.3', makefile: BASH, version: '5.3 # keep in sync'
+    },
     {
       title: 'skips subject validation for a revert restoring the previous PKG_VERSION',
       message: 'sing-box: Revert "sing-box: update to 1.12.3"\n\nThis reverts commit 9fceb02d0ae598e95dc970b74767f19372d61af8.',
@@ -74,6 +86,27 @@ describe('validateMakefileContext', () => {
       if (note) assertSomeIncludes(res.successes, note, 'successes');
     });
   }
+
+  for (const subject of ['bash: update to 11.25', 'bash: update to 3.1.2', 'bash: update to 1.2.3', 'bash: update to 12']) {
+    test(`does not find version 1.2 in '${subject}'`, () => {
+      assertErrorIncludes(validate(subject, bump(BASH, '1.2')), "introduces PKG_VERSION '1.2'");
+    });
+  }
+
+  for (const [title, ...lines] of [
+    ['only its assignment is rewritten', '-PKG_VERSION=5.3', '+PKG_VERSION:=5.3'],
+    ['only its line ending changes', '-PKG_VERSION:=5.3\r', '+PKG_VERSION:=5.3'],
+    ['a blank line is added above it', '+', ' PKG_VERSION:=5.3']
+  ]) {
+    test(`asks for no version in the subject when ${title}`, () => {
+      assertNoErrorIncludes(validate('bash: tidy up', diff(modified(BASH), ...lines)), 'introduces PKG_VERSION');
+    });
+  }
+
+  test('does not judge a license the change only adds a blank line above', () => {
+    const res = validate('bash: tidy up', diff(modified(BASH), '+', ' PKG_LICENSE:=GPLv2'), { config: focused({ check_spdx_license: true }) });
+    assertNoneIncludes(res.warnings, 'GPLv2', 'warnings');
+  });
 
   for (const { title, message, makefile, version, config } of [
     {

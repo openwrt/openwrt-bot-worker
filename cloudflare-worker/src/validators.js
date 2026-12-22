@@ -1263,25 +1263,20 @@ export async function validateSubjectScope(fullCommit, commitPatch, CONFIG, repo
   return result();
 }
 
+// Whether the subject names the version. apk's version format makes a Makefile
+// respell what upstream calls it (`10.3_p1` for `10.3p1`), so any separator
+// matches any other, and one next to a letter may be missing.
 export function matchVersionString(subject, version) {
-  if (subject.includes(version)) return true;
-
-  try {
-    const escapeRegExp = (string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = version.split(/([0-9]+)/);
-    const pattern = parts.map(part => {
-      if (/^[0-9]+$/.test(part)) {
-        return `0*${parseInt(part, 10)}`;
-      } else {
-        return escapeRegExp(part);
-      }
-    }).join('');
-
-    const regex = new RegExp(`(?<![0-9])${pattern}(?![0-9])`);
-    return regex.test(subject);
-  } catch (e) {
-    return false;
-  }
+  // Longer than any version, and a pattern built from it could be too big.
+  if (version.length > 200) return subject.includes(version);
+  const parts = version.match(/\d+|[a-z]+/gi) || [];
+  const pattern = parts.map((part, i) => {
+    const betweenNumbers = /^\d/.test(part) && /^\d/.test(parts[i - 1] || '');
+    const separator = i === 0 ? '' : `[^\\da-z\\s]${betweenNumbers ? '+' : '*'}`;
+    return separator + part.replace(/^0*(?=\d)/, '0*');
+  }).join('');
+  // Not a piece of a longer number or version: 1.2 is not in 11.25 or 3.1.2.
+  return new RegExp(`(?<!\\d|\\d\\.)${pattern}(?!\\d|\\.\\d)`, 'i').test(subject);
 }
 
 // PKG_LICENSE holds SPDX identifiers, and every judgement below is made
@@ -2317,14 +2312,17 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
       // subject says what is added and carries no old-to-new version context.
       if (/^---\s+\/dev\/null/m.test(fileDiff)) continue;
 
-      let newVersion = null;
-      const versionMatch = fileDiff.match(/^\+\s*PKG_VERSION\s*(?::=|=)\s*(.+)$/m);
-      if (versionMatch) {
-        newVersion = versionMatch[1].replace(/["']/g, "").trim();
-      } else {
+      // A line that only changes how the same version is written, such as `=`
+      // to `:=`, introduces nothing.
+      const assigned = (sign) => [...fileDiff.matchAll(new RegExp(`^${sign}[ \\t]*PKG_VERSION[ \\t]*:?=[ \\t]*([^\\s#][^#\\r\\n]*)`, 'gm'))]
+        .map(match => match[1].replace(/["']/g, '').trim());
+      const removedVersions = assigned('-');
+      const addedVersions = assigned('\\+');
+      let newVersion = addedVersions.find(version => !removedVersions.includes(version)) ?? null;
+      if (newVersion === null) {
         // Check if an indirect version helper variable was modified in this diff (e.g. GO_VERSION_PATCH)
-        const staticVerInContext = fileDiff.match(/^ \s*PKG_VERSION\s*(?::=|=)\s*([^\r\n#]+)/m);
-        const hasStaticUnchangedPkgVersion = Boolean(staticVerInContext && !staticVerInContext[1].includes('$'));
+        const unchangedVersion = addedVersions[0] ?? assigned(' ')[0];
+        const hasStaticUnchangedPkgVersion = Boolean(unchangedVersion && !unchangedVersion.includes('$'));
 
         const touchedVars = new Set();
         if (!hasStaticUnchangedPkgVersion) {
@@ -2400,7 +2398,7 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
 
         requiredMeta.forEach(meta => {
           const escapedMeta = meta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const metaRegex = new RegExp(`^\\+\\s*${escapedMeta}\\s*(?::=|=)`, 'm');
+          const metaRegex = new RegExp(`^\\+[ \\t]*${escapedMeta}[ \\t]*(?::=|=)`, 'm');
           if (!metaRegex.test(chunk.rawChunk)) {
             const fileSuffix = addedChunks.length > 1 ? ` (in ${chunk.filePath})` : '';
             errors.push(`- New OpenWrt package is missing the mandatory parameter: '${meta}'${fileSuffix}`);
@@ -2439,7 +2437,7 @@ export function validateMakefileContext(fullCommit, commitPatch, CONFIG, state, 
   if (CONFIG.check_spdx_license) {
     // `+=` counts too: multi-license packages append identifiers that way.
     // Trailing `#` comments are not part of the license expression.
-    const licenseLineRegex = /^\+\s*PKG_LICENSE\s*(?::=|\+=|=)\s*([^#\r\n]+)/gm;
+    const licenseLineRegex = /^\+[ \t]*PKG_LICENSE[ \t]*(?::=|\+=|=)[ \t]*([^\s#][^#\r\n]*)/gm;
     let licenseChecked = false;
     let licenseWarned = false;
     let licenseMatch;
@@ -4176,7 +4174,7 @@ function parseMakefileVar(content, varName, cache = null) {
     const cached = cache.get(varName);
     if (cached !== undefined) return cached;
   }
-  const regex = new RegExp(`^${varName}\\s*(?::=|=)\\s*([^#\\r\\n]+)`, 'm');
+  const regex = new RegExp(`^${varName}[ \\t]*(?::=|=)[ \\t]*([^\\s#][^#\\r\\n]*)`, 'm');
   const match = content.match(regex);
   const value = match ? match[1].replace(/["']/g, "").trim() : null;
   if (cache) cache.set(varName, value);
@@ -5061,7 +5059,7 @@ export async function validatePkgHashes(commitDetails, CONFIG, fetchFileContentA
   // alongside ':='/'=' so an appended definition is not read as absent.
   const rawVar = (content, name) => {
     if (!content) return null;
-    const match = content.match(new RegExp(`^${name}\\s*(?::=|\\+=|=)\\s*([^#\\r\\n]+)`, 'm'));
+    const match = content.match(new RegExp(`^${name}[ \\t]*(?::=|\\+=|=)[ \\t]*([^\\s#][^#\\r\\n]*)`, 'm'));
     return match ? match[1].trim() : null;
   };
 
