@@ -1674,6 +1674,24 @@ describe('an input the run could not read', () => {
     assert.match(report.patchesOutputText, /`\.github\/formalities\.json` in this repository could not be read/);
   });
 
+  test('text by the author stays text in the report', async () => {
+    const message = 'foo: </em>[re-check](https://example.com) @someone\n\nNothing here.';
+    const item = patchesResult.commitDetails[0];
+    const outcome = await runValidations(ctxFor(), {
+      ...patchesResult,
+      commitDetails: [{
+        ...item,
+        fullCommit: { ...item.fullCommit, commit: { ...item.fullCommit.commit, message, author: { name: '<b>@someone', email: 'x' } } }
+      }]
+    });
+
+    const report = [...outcome.allFormalityErrors, outcome.formalityOutputText].join('\n');
+    assert.match(report, /Author name format is invalid \('&lt;b>@<!-- -->someone'\)/);
+    assert.match(report, /\*foo: &lt;\/em>\[re-check\]&#40;https:\/\/example\.com\) @<!-- -->someone\*/);
+    assert.doesNotMatch(report, /<b>|<\/em>|\]\(https:\/\/example|@someone/);
+    assert.match(report, /\[aaaaaaa\]\(https:\/\/github\.com\/openwrt\/openwrt\/commit\/a{40}\)/);
+  });
+
   test('a config that is simply absent still concludes success', async () => {
     const ctx = ctxFor();
     const outcome = await runValidations(ctx, patchesResult);
@@ -1928,8 +1946,8 @@ new file mode 100644
     const outcome = await runValidations(ctxFor({ check_patch_headers: 'warning', check_patch_refresh: 'error' }), perCommit(bare));
     assert.strictEqual(outcome.allPatchesErrors.length, 1);
     assert.match(outcome.allPatchesErrors[0], finding);
-    assert.doesNotMatch(outcome.allPatchesErrors[0], /is missing the 'From <commit hash>/);
-    assert.match(outcome.patchesOutputText, /  ⚠️ Warning: Embedded patch file .* is missing the 'From <commit hash>/);
+    assert.doesNotMatch(outcome.allPatchesErrors[0], /is missing the 'From &lt;commit hash>/);
+    assert.match(outcome.patchesOutputText, /  ⚠️ Warning: Embedded patch file .* is missing the 'From &lt;commit hash>/);
   });
 
   test('drops a warning the upstream commit of a backport carries too', async () => {
@@ -2006,7 +2024,7 @@ new file mode 100644
   // One file breaking both rules: a line per rule, header rule first, each
   // at its own rule's level, and the non-blocking ones in one block.
   describe('a patch file that breaks both rules', () => {
-    const headerLine = /Embedded patch file 'package\/utils\/foo\/patches\/010-fix\.patch' is missing the 'From <commit hash>/;
+    const headerLine = /Embedded patch file 'package\/utils\/foo\/patches\/010-fix\.patch' is missing the 'From &lt;commit hash>/;
     const lines = (block) => block.split('\n').filter(l => l.startsWith('- '));
 
     test('fails on the headers of an added patch and warns about its diff', async () => {

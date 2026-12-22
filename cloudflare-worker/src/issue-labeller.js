@@ -48,6 +48,7 @@
 
 import { githubApiCall, graphqlCheckExistence, ensureLabelExists } from './github.js';
 import { ISSUE_LABELLER_MESSAGES } from './config.js';
+import { codeSpan } from './core/markdown.ts';
 
 // --- ISSUE FORM PARSER ---
 // Parses GitHub issue form markdown body into key-value pairs.
@@ -322,20 +323,6 @@ export function extractTemplateVars(value) {
 // Interpolates {var} placeholders in a template string.
 function interpolate(template, vars) {
   return template.replace(/\{(\w+)\}/g, (_, key) => vars[key] !== undefined ? vars[key] : '');
-}
-
-const CODE_SPAN_MAX = 200;
-
-// A code span around text the reporter wrote, on one line because a span
-// cannot cross a blank line. Its fence is one backtick longer than any run
-// inside, so neither can end it early and let an @mention out of it.
-function codeSpan(value) {
-  const flat = String(value).replace(/\s*\n\s*/g, ' ').trim();
-  const text = flat.length > CODE_SPAN_MAX ? `${flat.slice(0, CODE_SPAN_MAX)}…` : flat;
-  const longest = Math.max(0, ...(text.match(/`+/g) || []).map(run => run.length));
-  const fence = '`'.repeat(longest + 1);
-  const pad = /^`|`$/.test(text) ? ' ' : '';
-  return `${fence}${pad}${text}${pad}${fence}`;
 }
 
 // --- DEFAULT CONFIG (fallback when .github/issue-labeller.yml is absent) ---
