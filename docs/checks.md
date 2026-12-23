@@ -5,7 +5,7 @@ Each rule reports into one of the three check runs. A finding is an error, which
 ## Git & Commits
 
 *   **Source branch** (`check_branch`): a pull request opened from `main`, `master` or a release branch.
-*   **Cherry-pick marker** (`check_cherry_pick`): a commit on a release branch without the `(cherry picked from commit ...)` line. A commit that has it is compared with its upstream commit at every level. When that commit is not on the default branch or one of the newest release branches, for example after the package moved to another feed, the backport is checked in full instead.
+*   **Cherry-pick marker** (`check_cherry_pick`): a commit on a release branch without the `(cherry picked from commit ...)` line. When the default branch seems to have the change, the error names the commit to pick. A commit that has the line is compared with its upstream commit at every level. When that commit is not on the default branch or one of the newest release branches, for example after the package moved to another feed, the backport is checked in full instead.
 *   **New package on a release branch** (`check_new_package_on_stable`, warning): an added package the default branch has never carried. New packages land on the default branch first.
 *   **Merge commits** (`check_merge_commits`): a merge commit in the pull request.
 *   **Identity**: an author or committer name that is not a full name, and an author or committer address at `noreply.github.com` (`check_noreply_email`).
