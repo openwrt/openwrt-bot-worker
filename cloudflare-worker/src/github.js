@@ -70,7 +70,9 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
     raw: DECLINED_ATTEMPT_RAW,
     headers: { get: () => null }
   };
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  // `options.once` is for a write that must not land twice.
+  const attempts = options.once ? 1 : MAX_ATTEMPTS;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       if (options.onAttempt?.(attempt) === false) {
         console.warn(`GitHub API call not retried, no request budget left: ${method} ${url}`);
@@ -81,7 +83,7 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
 
       // Retry on 5xx status codes for all requests (transient GitHub issues)
       const isRetryable5xx = response.status >= 500 && response.status < 600;
-      if (isRetryable5xx && attempt < MAX_ATTEMPTS) {
+      if (isRetryable5xx && attempt < attempts) {
         lastResult = { code: response.status, data: null, raw: text, headers: response.headers };
         console.warn(`GitHub API call failed with HTTP ${response.status} (attempt ${attempt}/${MAX_ATTEMPTS}). Retrying in ${delay}ms...`);
         await new Promise(resolve => setTimeout(resolve, delay));
@@ -97,7 +99,7 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
       // refusal and is not retried.
       const retryAfterSeconds = Number(response.headers?.get?.('retry-after'));
       const isRateLimited = (response.status === 403 || response.status === 429) && retryAfterSeconds > 0;
-      if (isRateLimited && attempt < MAX_ATTEMPTS) {
+      if (isRateLimited && attempt < attempts) {
         if (retryAfterSeconds > MAX_RETRY_AFTER_SECONDS) {
           console.warn(`GitHub API rate limited: ${method} ${url} -> HTTP ${response.status}, Retry-After ${retryAfterSeconds}s is longer than a webhook can wait. Giving up.`);
         } else {
@@ -141,7 +143,7 @@ export async function githubApiCall(url, token, method = 'GET', payload = null, 
     } catch (error) {
       // Retry network/fetch errors for all requests
       const isRetryableError = true;
-      if (isRetryableError && attempt < MAX_ATTEMPTS) {
+      if (isRetryableError && attempt < attempts) {
         lastResult = { code: 599, data: null, raw: error.message, headers: { get: () => null } };
         console.warn(`GitHub API call network error (attempt ${attempt}/${MAX_ATTEMPTS}): ${error.message}. Retrying in ${delay}ms...`);
         await new Promise(resolve => setTimeout(resolve, delay));
