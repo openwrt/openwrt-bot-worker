@@ -50,8 +50,10 @@ export interface PullRequestContext {
   // this repository may well have written differently.
   configUnread: boolean;
   labelerUnread: boolean;
+  reviewRulesUnread: boolean;
   existingLabels: Set<string> | null;
   labelerText: string | null;
+  reviewRulesText: string | null;
   commits: CommitData[];
   commitsCount: number;
   commitScanCapped: boolean;
@@ -316,6 +318,7 @@ export async function loadPullRequestContext(
   // text - which is the right answer for a repository that ships no config and
   // the wrong one for a config GitHub would not serve.
   const labelerUnread = Boolean(setup.labelerFailed);
+  const reviewRulesUnread = Boolean(setup.rulesFailed);
   if (setup.configFailed) {
     console.warn(`Repository config .github/formalities.json in ${repoFullname} could not be read, so every check below ran with its default setting: the checks that read it report themselves unchecked rather than passing or failing on settings this repository may not have.`);
   }
@@ -471,8 +474,10 @@ export async function loadPullRequestContext(
       configPartial,
       configUnread,
       labelerUnread,
+      reviewRulesUnread,
       existingLabels: setup.labels,
       labelerText: setup.labelerText,
+      reviewRulesText: setup.rulesText,
       commits,
       commitsCount,
       commitScanCapped,

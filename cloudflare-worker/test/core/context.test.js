@@ -46,13 +46,14 @@ const overrideComment = (body) => ({
   author: { login: 'privatemaintainer', __typename: 'User' }
 });
 
-const setupResponse = ({ cfg = { text: '{}' }, labeler = null, comments = [], errors = null } = {}) => {
+const setupResponse = ({ cfg = { text: '{}' }, labeler = null, rules = null, comments = [], errors = null } = {}) => {
   const body = {
     data: {
       repository: {
         labels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
         cfg,
         labeler,
+        rules,
         pullRequest: {
           commits: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [COMMIT_NODE] },
           comments: { totalCount: comments.length, pageInfo: { hasNextPage: false }, nodes: comments }
@@ -244,6 +245,18 @@ describe('loadPullRequestContext', { concurrency: 1 }, () => {
       assert.strictEqual(ctx.config.check_branch, true);
       assert.match(ctx.branchCheckError, /PR Targeting Violation/, 'the defaults are the right rules here');
       assert.strictEqual(ctx.branchCheckWarning, null);
+    });
+
+    test('carries the review rules, and marks them unread only when the error names them', async () => {
+      mockFetch(() => setupResponse({ rules: { text: '# Rules\n' } }));
+      const read = await loadContext();
+      assert.strictEqual(read.reviewRulesText, '# Rules\n');
+      assert.strictEqual(read.reviewRulesUnread, false);
+
+      mockFetch(() => setupResponse({ errors: [{ message: 'Something went wrong while executing your query.', path: ['repository', 'rules'] }] }));
+      const lost = await loadContext();
+      assert.strictEqual(lost.reviewRulesText, null);
+      assert.strictEqual(lost.reviewRulesUnread, true);
     });
 
     test('reports labeler rules lost in transit as unread, not as a repository without them', async () => {
