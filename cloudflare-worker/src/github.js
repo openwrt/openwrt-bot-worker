@@ -829,6 +829,34 @@ export async function graphqlPathHistoryCounts(token, repoFullname, paths, onCal
   return { defaultBranch, counts };
 }
 
+// --- GRAPHQL DEFAULT-BRANCH COMMIT SUBJECTS ---
+// The last commits of the default branch that touched each path, newest
+// first, in one query. Subjects only: GitHub cuts a long one, but whole
+// messages of a busy path are a lot to parse. Raises when the query went
+// unanswered. A path GitHub gave no history for has no commits.
+const PATH_COMMITS_ASKED = 100;
+
+export async function graphqlPathCommits(token, repoFullname, paths, onCall) {
+  const [o, n] = repoFullname.split('/');
+  const variables = { o, n };
+  paths.forEach((path, i) => { variables[`p${i}`] = path; });
+  const varDefs = Object.keys(variables).map(name => `$${name}: String!`).join(', ');
+  const fields = paths.map((_, i) => `h${i}: history(path: $p${i}, first: ${PATH_COMMITS_ASKED}) { nodes { oid messageHeadline } }`).join('\n        ');
+  const query = `query(${varDefs}) {\n  repository(owner: $o, name: $n) {\n    defaultBranchRef {\n      name\n      target {\n        ... on Commit {\n        ${fields}\n        }\n      }\n    }\n  }\n}`;
+
+  const res = await githubApiCall(GRAPHQL_URL, token, 'POST', { query, variables }, 'application/vnd.github+json', { onAttempt: onCall });
+  const ref = res.code === 200 ? res.data?.data?.repository?.defaultBranchRef : null;
+  if (!ref?.target || typeof ref.name !== 'string') {
+    const unanswered = wasAttemptDeclined(res)
+      ? 'was not sent (no request budget left)'
+      : `was not answered (HTTP ${res.code}: ${(res.raw || '').trim().slice(0, 200)})`;
+    throw new Error(`GraphQL path commits query for ${repoFullname} ${unanswered}`);
+  }
+  const commits = new Map(paths.map((path, i) => [path,
+    (ref.target[`h${i}`]?.nodes || []).filter(Boolean).map(node => ({ sha: node.oid, subject: node.messageHeadline || '' }))]));
+  return { branch: ref.name, commits };
+}
+
 // Fallback for responses without the `user.permissions` object. The flat
 // `permission` field only ever reports admin/write/read/none — a `maintain` or
 // custom role that grants push is already folded into `write` there, so those

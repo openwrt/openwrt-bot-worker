@@ -1,6 +1,6 @@
 import { describe, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert';
-import { githubApiCall, graphqlBatchFetchFiles, graphqlFetchRepoSetup, graphqlFetchRepoLabels, graphqlCheckExistence, graphqlPathHistoryCounts, fetchUserRepoPermission, restCommitFromGraphql, restCommentFromGraphql, wasAttemptDeclined, MAX_ATTEMPTS, GRAPHQL_URL } from '../src/github.js';
+import { githubApiCall, graphqlBatchFetchFiles, graphqlFetchRepoSetup, graphqlFetchRepoLabels, graphqlCheckExistence, graphqlPathHistoryCounts, graphqlPathCommits, fetchUserRepoPermission, restCommitFromGraphql, restCommentFromGraphql, wasAttemptDeclined, MAX_ATTEMPTS, GRAPHQL_URL } from '../src/github.js';
 
 describe('graphqlBatchFetchFiles', { concurrency: 1 }, () => {
   let originalFetch;
@@ -1547,5 +1547,30 @@ describe('graphqlPathHistoryCounts', { concurrency: 1 }, () => {
     await assert.rejects(quietly(() => graphqlPathHistoryCounts('token', 'openwrt/packages', ['net/a/Makefile'], () => false)),
       /was not sent \(no request budget left\)/);
     assert.strictEqual(served, 0);
+  });
+});
+
+describe('graphqlPathCommits', { concurrency: 1 }, () => {
+  let originalFetch;
+  before(() => { originalFetch = globalThis.fetch; });
+  after(() => { globalThis.fetch = originalFetch; });
+
+  test('asks for every path in one query, and reads a path without history as empty', async () => {
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+      requests.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({ data: { repository: { defaultBranchRef: { name: 'master', target: { h0: { nodes: [{ oid: 'm1', messageHeadline: 'foo: add' }] }, h1: null } } } } }), { status: 200 });
+    };
+    const { branch, commits } = await graphqlPathCommits('token', 'openwrt/packages', ['net/foo/Makefile', 'net/bar/Makefile'], () => true);
+    assert.strictEqual(requests.length, 1);
+    assert.deepStrictEqual(requests[0].variables, { o: 'openwrt', n: 'packages', p0: 'net/foo/Makefile', p1: 'net/bar/Makefile' });
+    assert.match(requests[0].query, /h1: history\(path: \$p1, first: 100\) \{ nodes \{ oid messageHeadline \} \}/);
+    assert.strictEqual(branch, 'master');
+    assert.deepStrictEqual([...commits], [['net/foo/Makefile', [{ sha: 'm1', subject: 'foo: add' }]], ['net/bar/Makefile', []]]);
+  });
+
+  test('raises when the attempt is declined', async () => {
+    globalThis.fetch = async () => { throw new Error('no request expected'); };
+    await assert.rejects(graphqlPathCommits('token', 'openwrt/packages', ['net/foo/Makefile'], () => false), /was not sent \(no request budget left\)/);
   });
 });

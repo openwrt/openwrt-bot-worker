@@ -2399,6 +2399,78 @@ describe('a new package on a release branch', { concurrency: 1 }, () => {
     assert.deepStrictEqual(ownWarnings(prWide.outcome), ownWarnings(split.outcome));
     assert.strictEqual(prWide.outcome.formalityOutputText.match(SECTION)[0], split.outcome.formalityOutputText.match(SECTION)[0]);
   });
+
+  // The lookup only adds advice: a commit without the line fails either way.
+  describe('a commit without a cherry-pick line', () => {
+    const MASTER_SHA = 'e'.repeat(40);
+    const bump = (root, to) => `diff --git a/${root}/Makefile b/${root}/Makefile\n--- a/${root}/Makefile\n+++ b/${root}/Makefile\n@@ -3,3 +3,3 @@\n PKG_NAME:=foo\n-PKG_VERSION:=1.0\n+PKG_VERSION:=${to}\n PKG_RELEASE:=1\n`;
+    const message = (subject) => `${subject}\n\nUpdate within the series this branch ships.\n\nSigned-off-by: Jane Doe <jane@example.com>`;
+    const history = (...subjects) => (body) => ({
+      status: 200,
+      json: { data: { repository: { defaultBranchRef: { name: 'master', target: Object.fromEntries(
+        Object.keys(body.variables).filter(k => /^p\d+$/.test(k)).map(k => [`h${k.slice(1)}`, { nodes: subjects.map(messageHeadline => ({ oid: MASTER_SHA, messageHeadline })) }])
+      ) } } } }
+    });
+    const release = (config = {}, over = {}) => ctxFor(config, { baseBranch: 'openwrt-25.12', prTitle: '[25.12] dnsdist: update to 2.0.12', ...over });
+    const run = (answer, ctx = release()) => withGitHub(answer, () => runValidations(ctx, perCommit(bump('net/dnsdist', '2.0.12'), message('dnsdist: update to 2.0.12'))));
+    const cherryErrors = (outcome) => outcome.allFormalityErrors.filter(e => /cherry/i.test(e));
+    const RULE = "Backports targeting stable branch (openwrt-25.12) must contain the context line: '(cherry picked from commit ...)'";
+    const LINK = `[eeeeeee](https://github.com/openwrt/packages/commit/${MASTER_SHA})`;
+
+    test('names the commit with the same subject', async () => {
+      const { result: outcome, queries } = await run(history('dnsdist: update to 2.0.12'));
+      assert.strictEqual(queries.length, 1);
+      assert.strictEqual(cherryErrors(outcome).length, 1);
+      assert.ok(cherryErrors(outcome)[0].includes(`${RULE}. The change is on \`master\` as ${LINK}, pick it with \`git cherry-pick -x ${MASTER_SHA}\` (`), cherryErrors(outcome)[0]);
+    });
+
+    test('says so when the commit is only a guess', async () => {
+      const { result: outcome } = await run(history('dnsdist: bump to 2.0.12'));
+      assert.strictEqual(cherryErrors(outcome).length, 1);
+      assert.ok(cherryErrors(outcome)[0].includes(`${RULE}. A possibly related commit on \`master\` is ${LINK}. If it is the same change, pick it with \`git cherry-pick -x ${MASTER_SHA}\` (`), cherryErrors(outcome)[0]);
+    });
+
+    test('fails as before when nothing matches or GitHub does not answer', async () => {
+      for (const answer of [history('dnsdist: update to 2.1.4'), history(), () => ({ status: 502, raw: 'Bad Gateway' })]) {
+        const { result: outcome } = await run(answer);
+        assert.strictEqual(cherryErrors(outcome).length, 1);
+        assert.ok(cherryErrors(outcome)[0].includes(`${RULE} (`), cherryErrors(outcome)[0]);
+        assert.strictEqual(outcome.formalityChecksIncomplete, false);
+      }
+    });
+
+    test('charges every attempt to the budget', async () => {
+      const ctx = release();
+      const before = ctx.client.budget.used;
+      const { queries } = await run(() => ({ status: 502, raw: 'Bad Gateway' }), ctx);
+      assert.strictEqual(ctx.client.budget.used - before, queries.length);
+    });
+
+    test('asks nothing at the warning level, with an override or without headroom', async () => {
+      const overridden = release();
+      overridden.getCommentsScanWithRetry = async () => ({ hasBranchBypassComment: false, hasCherryPickBypassComment: true, existingCommentId: null, incomplete: false, branchOverrideUnverified: false, cherryPickOverrideUnverified: false });
+      for (const ctx of [release({ check_cherry_pick: 'warning' }), overridden, release({}, { used: 30 })]) {
+        assert.strictEqual((await run(history('dnsdist: update to 2.0.12'), ctx)).queries.length, 0);
+      }
+    });
+
+    test('finds the commits of a series read from the whole pull request patch', async () => {
+      const commit = (sha, subject) => ({
+        sha, parents: [{ sha: 'p' }], changed_files: 1,
+        commit: { message: message(subject), author: { name: 'Jane Doe', email: 'jane@example.com' }, committer: { name: 'Jane Doe', email: 'jane@example.com' }, verification: { verified: true } }
+      });
+      const commits = [commit('a'.repeat(40), 'dnsdist: update to 2.0.12'), commit('b'.repeat(40), 'kea: update to 3.0.4')];
+      const part = (c, diff) => `From ${c.sha} Mon Sep 17 00:00:00 2001\nFrom: Jane Doe <jane@example.com>\nSubject: [PATCH] ${c.commit.message.split('\n')[0]}\n\n---\n${diff}`;
+      const { result: outcome, queries } = await withGitHub(history('kea: update to 3.0.4'), () => runValidations(release({}, { commits }), {
+        usePrWidePatch: true, prPatch: part(commits[0], bump('net/dnsdist', '2.0.12')) + part(commits[1], bump('net/kea', '3.0.4')),
+        packageState: { isNewPackage: false, isDroppedPackage: false },
+        commitDetails: commits.map(c => ({ sha: c.sha, html_url: `https://github.com/openwrt/packages/commit/${c.sha}`, fullCommit: c, commitPatch: null, isVerbatim: false, upstreamPatch: null, upstreamSha: null, upstreamFetchError: null }))
+      }));
+      assert.strictEqual(queries.length, 1);
+      assert.deepStrictEqual([queries[0].variables.p0, queries[0].variables.p1], ['net/dnsdist/Makefile', 'net/kea/Makefile']);
+      assert.deepStrictEqual(cherryErrors(outcome).map(e => e.includes('The change is on')), [false, true]);
+    });
+  });
 });
 
 describe('the subject prefix against what the commit changes', () => {
