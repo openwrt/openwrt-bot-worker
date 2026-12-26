@@ -12,11 +12,12 @@ Every pull request gets three check runs:
 
 A failing check run also gets a comment on the pull request that lists what to fix, and the `not following guidelines` label. A check run that could not inspect everything reports *Partially checked* instead of a pass.
 
-The bot also labels pull requests that add or drop a package or target a release branch. A repository can turn on labels from `.github/labeler.yml`, issue form validation and the cleanup of stale pull requests.
+The bot also labels pull requests that add or drop a package or target a release branch. A repository can turn on labels from `.github/labeler.yml`, issue form validation, a ping for testers and the cleanup of stale pull requests.
 
 *   [docs/checks.md](docs/checks.md) lists every rule, the labels and the maintainer overrides.
 *   [docs/configuration.md](docs/configuration.md) lists every key of `.github/formalities.json`.
 *   [docs/issue-labeller.md](docs/issue-labeller.md) describes `.github/issue-labeller.yml`.
+*   [docs/tester-ping.md](docs/tester-ping.md) describes `.github/testers`.
 *   [docs/review-rules.md](docs/review-rules.md) describes the rules a repository adds to `.github/llm-review-rules.md`.
 *   [docs/deployment.md](docs/deployment.md) sets up the GitHub App, the Worker and the deployment pipeline.
 

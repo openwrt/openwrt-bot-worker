@@ -1,6 +1,6 @@
 # Configuration
 
-A repository changes the defaults with a `.github/formalities.json` file. The pull request checks read it from the branch the pull request targets, the issue labeller and the stale bot from the default branch. Keys it leaves out keep their defaults, and unknown keys are ignored. A key with a value the bot does not accept keeps its default, and the check runs name it.
+A repository changes the defaults with a `.github/formalities.json` file. The pull request checks read it from the branch the pull request targets, the issue labeller, the tester ping and the stale bot from the default branch. Keys it leaves out keep their defaults, and unknown keys are ignored. A key with a value the bot does not accept keeps its default, and the check runs name it.
 
 ```json
 {
@@ -68,6 +68,8 @@ What each rule reports is in [checks](checks.md).
 | `require_linked_github_account` | level | `true` | Linked account |
 | `enable_labeler_yml` | boolean | `false` | Labels from `.github/labeler.yml` |
 | `enable_issue_labeller` | boolean | `false` | [Issue labeller](issue-labeller.md) |
+| `enable_tester_ping` | boolean | `false` | [Tester ping](tester-ping.md) |
+| `tester_ping_label` | string | `"RFT"` | Label that triggers the tester ping, case-insensitive |
 | `enable_stale_bot` | boolean | `false` | Stale pull request cleanup |
 | `stale_ignored_users` | list of strings | `["openwrt-ai"]` | Accounts whose activity does not keep a pull request from going stale |
 

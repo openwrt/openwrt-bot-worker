@@ -68,6 +68,10 @@ export interface FormalitiesConfig {
   enable_labeler_yml?: boolean;
   enable_issue_labeller?: boolean;
 
+  // Tester ping
+  enable_tester_ping?: boolean;
+  tester_ping_label?: string;
+
   // Stale PR cleanup
   enable_stale_bot?: boolean;
   stale_ignored_users?: string[];
@@ -105,6 +109,7 @@ const BOOLEAN_FIELDS = new Set([
   'check_pkg_name_reuse',
   'enable_labeler_yml',
   'enable_issue_labeller',
+  'enable_tester_ping',
   'enable_stale_bot'
 ]);
 
@@ -130,6 +135,10 @@ const ALLOWED_VALUES_BY_FIELD: Record<string, Set<unknown>> = {
   check_new_package_on_stable: new Set([true, false, 'warning', 'error', 'disabled']),
   check_subject_scope: new Set([true, false, 'warning', 'error', 'disabled'])
 };
+
+const STRING_FIELDS = new Set([
+  'tester_ping_label'
+]);
 
 const STRING_ARRAY_FIELDS = new Set([
   'stale_ignored_users',
@@ -194,6 +203,10 @@ export function parseAndValidateConfig(rawConfigText: string | null): {
         if (!allowed.has(val)) {
           const allowedStr = Array.from(allowed).map(v => typeof v === 'string' ? `"${v}"` : String(v)).join(', ');
           fieldErrors.push(`field "${key}" must be one of [${allowedStr}] (got ${JSON.stringify(val)})`);
+        }
+      } else if (STRING_FIELDS.has(key)) {
+        if (typeof val !== 'string' || !val.trim()) {
+          fieldErrors.push(`field "${key}" must be a non-empty string (got ${JSON.stringify(val)})`);
         }
       } else if (STRING_ARRAY_FIELDS.has(key)) {
         if (!Array.isArray(val) || !val.every(item => typeof item === 'string')) {

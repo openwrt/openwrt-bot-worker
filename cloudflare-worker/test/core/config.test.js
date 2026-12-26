@@ -72,6 +72,12 @@ describe('parseAndValidateConfig', () => {
     const resFloat = parseAndValidateConfig(JSON.stringify({ max_subject_len_soft: 50.5 }));
     assert.match(resFloat.error, /field "max_subject_len_soft" must be a non-negative integer/);
 
+    for (const val of [1, ' ']) {
+      const resLabel = parseAndValidateConfig(JSON.stringify({ tester_ping_label: val }));
+      assert.match(resLabel.error, /field "tester_ping_label" must be a non-empty string/);
+      assert.strictEqual(resLabel.config.tester_ping_label, 'RFT');
+    }
+
     // Invalid discrete modes (e.g. typos or unsupported numbers)
     const resTypo = parseAndValidateConfig(JSON.stringify({ check_pkg_release: 'warnning' }));
     assert.match(resTypo.error, /field "check_pkg_release" must be one of .* \(got "warnning"\)/);
